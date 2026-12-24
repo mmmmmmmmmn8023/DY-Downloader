@@ -431,7 +431,7 @@ function renderFavUps() {
     var ph = '<span class="fav-up-avatar" style="display:' + (u.avatar ? 'none' : 'flex') +
       ';align-items:center;justify-content:center;background:#fe2c55;color:#fff;font-size:12px;">' + init + '</span>';
     var face = u.avatar
-      ? '<img class="fav-up-avatar" src="' + escapeAttr(thumbUrl(u.avatar)) + '" alt="" onerror="thumbError(this,\'avatar\')">' + ph
+      ? '<img class="fav-up-avatar" src="' + escapeAttr(avatarImageUrl(u.avatar, 160)) + '" alt="" onerror="thumbError(this,\'avatar\')">' + ph
       : ph;
     return '<div class="fav-up-item" data-sec="' + escapeAttr(sec) + '" onclick="openUserBySecUid(this.dataset.sec)" title="' + escapeAttr(name) + '">' +
       face +
@@ -518,7 +518,7 @@ function setUserAvatar(avatar, name) {
   var img = document.getElementById('userAvatar');
   if (!img) return;
   if (avatar) {
-    img.src = thumbUrl(avatar);
+    img.src = avatarImageUrl(avatar, 160);
     img.style.display = '';
     img.onerror = function () { thumbError(this, 'hide'); };
   } else {

@@ -220,7 +220,7 @@ function renderAutoUsers() {
       ? '<span style="width:12px;height:12px;border-radius:50%;background:#fe2c55;flex-shrink:0;"></span>'
       : '<span style="width:12px;height:12px;border-radius:50%;border:1.5px solid #30363d;flex-shrink:0;"></span>';
     var avatar = u.avatar
-      ? '<img class="au-avatar" src="' + escapeAttr(thumbUrl(u.avatar)) + '" alt="" onerror="thumbError(this,\'avatar\')"><span class="au-avatar" style="display:none;align-items:center;justify-content:center;background:#fe2c55;color:#fff;font-size:11px;">' + init + '</span>'
+      ? '<img class="au-avatar" src="' + escapeAttr(avatarImageUrl(u.avatar, 160)) + '" alt="" onerror="thumbError(this,\'avatar\')"><span class="au-avatar" style="display:none;align-items:center;justify-content:center;background:#fe2c55;color:#fff;font-size:11px;">' + init + '</span>'
       : '<span class="au-avatar" style="display:flex;align-items:center;justify-content:center;background:#fe2c55;color:#fff;font-size:11px;">' + init + '</span>';
     var errBadge = u.last_error ? '<span class="au-live" style="color:#f0883e;border-color:#f0883e;" title="' + escapeAttr(String(u.last_error)) + '">异常</span>' : '';
     var liveOn = !!u.live_record;

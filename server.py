@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ipaddress
+import hashlib
+import io
 import json
 import logging
 import math
@@ -78,6 +80,10 @@ _LOGIN_FAILS = {}
 _LOGIN_LOCK = threading.Lock()
 _MAX_BODY = 4 * 1024 * 1024
 _THUMB_SEM = threading.BoundedSemaphore(1)
+_AVATAR_CACHE_MAX_BYTES = 30 * 1024 * 1024
+_AVATAR_CACHE_TTL = 30 * 86400
+_AVATAR_CACHE_LOCK = threading.Lock()
+_AVATAR_CACHE_BYTES = None
 _LOOPBACK_NAMES = {"localhost", "127.0.0.1", "::1"}
 
 _BACKUP_APP = "Douyin-Downloader"
@@ -1730,19 +1736,152 @@ def api_logs_download(h, params):
     })
 
 
+def _avatar_cache_dir():
+    return os.path.join(db.DATA_DIR, ".cache", "avatars")
+
+
+def _avatar_cache_key(url, width):
+    return hashlib.sha256(("avatar|%d|%s" % (int(width), str(url))).encode("utf-8")).hexdigest()
+
+
+def _avatar_cache_path(key):
+    return os.path.join(_avatar_cache_dir(), key[:2], key + ".webp")
+
+
+def _avatar_cache_get(key):
+    p = _avatar_cache_path(key)
+    try:
+        if not os.path.isfile(p):
+            return None
+        st = os.stat(p)
+        if time.time() - st.st_mtime > _AVATAR_CACHE_TTL:
+            os.remove(p)
+            return None
+        os.utime(p, None)
+        with open(p, "rb") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def _avatar_cache_put(key, data):
+    global _AVATAR_CACHE_BYTES
+    p = _avatar_cache_path(key)
+    with _AVATAR_CACHE_LOCK:
+        try:
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            tmp = p + ".%d.tmp" % threading.get_ident()
+            with open(tmp, "wb") as f:
+                f.write(data)
+            os.replace(tmp, p)
+            if _AVATAR_CACHE_BYTES is None:
+                n = 0
+                for dp, _dn, fns in os.walk(_avatar_cache_dir()):
+                    for fn in fns:
+                        try:
+                            n += os.path.getsize(os.path.join(dp, fn))
+                        except OSError:
+                            pass
+                _AVATAR_CACHE_BYTES = n
+            else:
+                _AVATAR_CACHE_BYTES += len(data)
+            if _AVATAR_CACHE_BYTES > _AVATAR_CACHE_MAX_BYTES:
+                files = []
+                for dp, _dn, fns in os.walk(_avatar_cache_dir()):
+                    for fn in fns:
+                        if not fn.endswith(".webp"):
+                            continue
+                        fp = os.path.join(dp, fn)
+                        try:
+                            st = os.stat(fp)
+                            files.append((st.st_mtime, st.st_size, fp))
+                        except OSError:
+                            pass
+                files.sort(key=lambda x: x[0])
+                target = int(_AVATAR_CACHE_MAX_BYTES * 0.8)
+                for _mt, sz, fp in files:
+                    if _AVATAR_CACHE_BYTES <= target:
+                        break
+                    try:
+                        os.remove(fp)
+                        _AVATAR_CACHE_BYTES -= sz
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+
+
+def _avatar_convert(data, ct, width):
+    """头像转 WebP 缩放；GIF/动图或转换失败返回原图且不缓存。"""
+    if ct in ("image/gif", "image/svg+xml"):
+        return data, ct, False
+    try:
+        from PIL import Image, ImageOps
+        im = Image.open(io.BytesIO(data))
+        if getattr(im, "is_animated", False):
+            return data, ct, False
+        im = ImageOps.exif_transpose(im)
+        if im.width > width:
+            nh = max(1, int(round(im.height * width / float(im.width))))
+            im = im.resize((width, nh), Image.Resampling.LANCZOS)
+        if im.mode not in ("RGB", "RGBA"):
+            im = im.convert("RGBA" if "A" in im.getbands() else "RGB")
+        out = io.BytesIO()
+        im.save(out, format="WEBP", quality=80, method=4)
+        res = out.getvalue()
+        if not res:
+            raise ValueError("empty webp")
+        return res, "image/webp", True
+    except Exception:
+        return data, ct or "application/octet-stream", False
+
+
 def api_thumbnail(h, params):
-    """受限缩略图代理：仅允许抖音媒体域名 + 仅图片 + 8MB 上限，解决 CDN 防盗链。"""
+    """受限缩略图代理：域名白名单 + 图片校验 + 8MB 上限 + 并发 1。
+
+    仅 `avatar=1` 的头像类请求使用服务端小缓存（30MB LRU / 30 天 / WebP）；
+    封面、多图、预览等非头像请求不落服务端缓存。
+    """
     url = str((params.get("url") or [""])[0] or "").strip()
     if not url or not _media_allowed(url):
         h._error("不支持的缩略图地址", 400)
         return
+    avatar = str((params.get("avatar") or [""])[0] or "").strip().lower() in ("1", "true", "yes")
+    try:
+        w = int((params.get("w") or ["160"])[0])
+    except Exception:
+        w = 160
+    w = max(32, min(2048, w))
+    avatar_key = _avatar_cache_key(url, w) if avatar else ""
+    if avatar:
+        cached = _avatar_cache_get(avatar_key)
+        if cached is not None:
+            h._send_bytes(cached, 200, "image/webp",
+                          {"Cache-Control": "private, max-age=604800"})
+            return
     if not _THUMB_SEM.acquire(timeout=6.0):
         h._error("缩略图代理繁忙，请稍后重试", 503)
         return
     try:
+        if avatar:
+            cached = _avatar_cache_get(avatar_key)
+            if cached is not None:
+                h._send_bytes(cached, 200, "image/webp",
+                              {"Cache-Control": "private, max-age=604800"})
+                return
         body, ct, last_err = _fetch_thumbnail_body(url)
         if body is None:
             h._error(last_err or "缩略图获取失败", 502)
+            return
+        if avatar:
+            out, out_ct, cacheable = _avatar_convert(body, ct, w)
+            if cacheable:
+                _avatar_cache_put(avatar_key, out)
+                h._send_bytes(out, 200, out_ct,
+                              {"Cache-Control": "private, max-age=604800"})
+            else:
+                h._send_bytes(out, 200, out_ct,
+                              {"Cache-Control": "private, max-age=300"})
             return
         h._send_bytes(body, 200, ct, {"Cache-Control": "private, max-age=86400"})
     finally:

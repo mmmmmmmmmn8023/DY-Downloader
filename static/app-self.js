@@ -16,7 +16,7 @@ var selfPage = { likes: 1, favorites: 1 };
 var selfSeq = { likes: 0, favorites: 0 };
 
 function _selfProfileAvatarUrl(p) {
-  return (p && p.avatar) ? thumbUrl(String(p.avatar)) : '';
+  return (p && p.avatar) ? avatarImageUrl(String(p.avatar), 160) : '';
 }
 
 function renderSelfChip() {

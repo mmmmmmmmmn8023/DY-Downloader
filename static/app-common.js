@@ -73,6 +73,10 @@ function thumbProxyUrl(url) {
   return '/api/thumbnail?url=' + encodeURIComponent(url || '');
 }
 
+function _isSignedDouyinUrl(u) {
+  return /[?&](?:x-signature|x-expires)=/i.test(String(u.search || ''));
+}
+
 // 图片/缩略图：抖音 CDN 常规图优先直连（签名缩略图/裁切图已是小图）；
 // 头像路径按需改成 100x100 缩略；其他域名或失败时回退 /api/thumbnail。
 function thumbUrl(url) {
@@ -82,7 +86,7 @@ function thumbUrl(url) {
     var u = new URL(raw);
     var host = String(u.hostname || '').toLowerCase();
     if (host === 'douyinpic.com' || host.endsWith('.douyinpic.com')) {
-      if (u.pathname.indexOf('/aweme-avatar/') >= 0) {
+      if (u.pathname.indexOf('/aweme-avatar/') >= 0 && !_isSignedDouyinUrl(u)) {
         u.pathname = u.pathname.replace(/^\/aweme\/\d+x\d+\/aweme-avatar\//,
                                          '/aweme/100x100/aweme-avatar/');
       }
@@ -91,6 +95,31 @@ function thumbUrl(url) {
     return thumbProxyUrl(raw);
   } catch (e) {
     return thumbProxyUrl(raw);
+  }
+}
+
+// 头像专用：走本地 /api/thumbnail 的 avatar 小缓存（30MB/30天 WebP）；
+// 仅头像类使用；搜索候选/封面/多图/预览不走这里。
+function avatarImageUrl(url, width) {
+  var raw = _normalizeThumbUrl(url);
+  if (!raw) return '';
+  try {
+    var u = new URL(raw);
+    var host = String(u.hostname || '').toLowerCase();
+    if (host === 'douyinpic.com' || host.endsWith('.douyinpic.com')) {
+      if (u.pathname.indexOf('/aweme-avatar/') >= 0 && !_isSignedDouyinUrl(u)) {
+        u.pathname = u.pathname.replace(/^\/aweme\/\d+x\d+\/aweme-avatar\//,
+                                         '/aweme/100x100/aweme-avatar/');
+      }
+      raw = u.toString();
+      var w = Number(width) || 160;
+      if ([64, 100, 160, 320].indexOf(w) < 0) w = 160;
+      return '/api/thumbnail?url=' + encodeURIComponent(raw) +
+             '&w=' + w + '&avatar=1';
+    }
+    return thumbUrl(raw);
+  } catch (e) {
+    return '/api/thumbnail?url=' + encodeURIComponent(raw) + '&avatar=1';
   }
 }
 
