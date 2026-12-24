@@ -1,0 +1,297 @@
+# -*- coding: utf-8 -*-
+"""DYD 抖音 Web 请求签名与纯 HTTP 客户端。
+
+A-Bogus / WebSign 算法来自 Evil0ctal/Douyin_TikTok_Download_API
+(Apache-2.0)，本文件是针对 DYD 的适配层：只负责为当前登录 Cookie
+构造带 a_bogus / x-secsdk-web-signature / uifid 的请求并发送。
+
+算法依赖的模块：
+- abogus.py / sm3.py / websign.py（vendored，保留原始声明）
+"""
+from __future__ import annotations
+
+import random
+import urllib.parse
+
+from curl_cffi import requests as cffi_requests
+
+from .abogus import ABogus, browser_info_from_screen
+from . import websign
+
+__all__ = [
+    "SIGN_USER_AGENT",
+    "SIGN_IMPERSONATE",
+    "build_likes_params",
+    "build_bookmarks_params",
+    "build_profile_other_params",
+    "build_posts_params",
+    "sign_query",
+    "request_likes",
+    "request_bookmarks",
+    "request_profile_other",
+    "request_posts",
+]
+
+# 与 Evil0ctal 原生签名默认身份保持一致（Mac Chrome 146 + MacIntel 几何）。
+SIGN_USER_AGENT = (
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36"
+)
+SIGN_IMPERSONATE = "chrome146"
+_BROWSER_INFO = browser_info_from_screen(1920, 1080, "MacIntel")
+_MS_TOKEN_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+-"
+
+_LIKES_API = "https://www.douyin.com/aweme/v1/web/aweme/favorite/"
+_BOOKMARKS_API = "https://www.douyin.com/aweme/v1/web/aweme/listcollection/"
+_PROFILE_OTHER_API = "https://www.douyin.com/aweme/v1/web/user/profile/other/"
+_POSTS_API = "https://www.douyin.com/aweme/v1/web/aweme/post/"
+
+
+def _fake_ms_token():
+    rng = random.SystemRandom()
+    return "".join(rng.choice(_MS_TOKEN_ALPHABET) for _ in range(126)) + "=="
+
+
+def _cookie_dict(cookie):
+    out = {}
+    for part in str(cookie or "").split(";"):
+        part = part.strip()
+        if "=" in part:
+            k, v = part.split("=", 1)
+            k = k.strip()
+            if k:
+                out[k] = v.strip()
+    return out
+
+
+def _split_pair(part):
+    name, _, value = part.partition("=")
+    return urllib.parse.unquote(name), urllib.parse.unquote(value)
+
+
+def _base_params():
+    """与 Evil0ctal 原生签名默认身份一致的 Web 客户端参数。"""
+    return {
+        "device_platform": "webapp",
+        "aid": "6383",
+        "channel": "channel_pc_web",
+        "pc_client_type": "1",
+        "version_code": "290100",
+        "version_name": "29.1.0",
+        "cookie_enabled": "true",
+        "screen_width": "1920",
+        "screen_height": "1080",
+        "browser_language": "zh-CN",
+        "browser_platform": "MacIntel",
+        "browser_name": "Chrome",
+        "browser_version": "146.0.0.0",
+        "browser_online": "true",
+        "engine_name": "Blink",
+        "engine_version": "146.0.0.0",
+        "os_name": "Mac OS",
+        "os_version": "10.15.7",
+        "cpu_core_num": "12",
+        "device_memory": "8",
+        "platform": "PC",
+        "downlink": "10",
+        "effective_type": "4g",
+        "round_trip_time": "0",
+        "update_version_code": "170400",
+    }
+
+
+def build_likes_params(sec_uid, cursor=0, count=18):
+    params = _base_params()
+    params.update({
+        "sec_user_id": str(sec_uid),
+        "max_cursor": str(max(0, int(cursor or 0))),
+        "count": str(max(1, min(50, int(count or 18)))),
+        "publish_video_strategy_type": "2",
+    })
+    return params
+
+
+def build_bookmarks_params():
+    params = _base_params()
+    params.update({
+        "publish_video_strategy_type": "2",
+        "pc_libra_divert": "Mac OS",
+    })
+    return params
+
+
+def build_profile_other_params(sec_uid):
+    params = _base_params()
+    params.update({
+        "sec_user_id": str(sec_uid),
+        "publish_video_strategy_type": "2",
+        "personal_center_strategy": "1",
+    })
+    return params
+
+
+def build_posts_params(sec_uid, cursor=0, count=18):
+    params = _base_params()
+    params.update({
+        "sec_user_id": str(sec_uid),
+        "max_cursor": str(max(0, int(cursor or 0))),
+        "locate_query": "false",
+        "show_live_replay_strategy": "1",
+        "need_time_list": "1",
+        "time_list_query": "0",
+        "whale_cut_token": "",
+        "cut_version": "1",
+        "count": str(max(1, min(50, int(count or 18)))),
+        "publish_video_strategy_type": "2",
+        "from_user_page": "1",
+    })
+    return params
+
+
+def sign_query(params, body="", cookie=""):
+    """返回 (signed_query, signed_headers)。body 必须是实际发送的字节串。"""
+    cookie = str(cookie or "").strip()
+    if not cookie:
+        raise RuntimeError("Cookie 为空，无法生成签名")
+    cookies = _cookie_dict(cookie)
+    uifid = websign.pick_uifid(cookies) or ""
+    if not uifid:
+        raise RuntimeError("Cookie 缺少 UIFID，无法生成抖音安全签名，请重新获取 Cookie")
+    qp = dict(params or {})
+    if not qp.get("msToken"):
+        qp["msToken"] = _fake_ms_token()
+    query = urllib.parse.urlencode(qp)
+    bogus = ABogus(SIGN_USER_AGENT, browser_info=_BROWSER_INFO).get_value(
+        query, body=str(body or "")
+    )
+    signed = "%s&a_bogus=%s" % (query, urllib.parse.quote(bogus, safe=""))
+    pairs = [_split_pair(p) for p in signed.split("&") if p]
+    web_id = cookies.get("s_v_web_id") or ""
+    if web_id:
+        for name in websign.VERIFY_FP_PARAMS:
+            pairs.append((name, web_id))
+    signed_query, _sig, headers = websign.sign(pairs, uifid)
+    return signed_query, headers
+
+
+def _headers(cookie, referer=None, extra=None):
+    h = {
+        "User-Agent": SIGN_USER_AGENT,
+        "Cookie": cookie,
+        "Accept": "*/*",
+        "x-tt-argus": "1",
+    }
+    if referer:
+        h["Referer"] = referer
+    if extra:
+        h.update(extra)
+    return h
+
+
+def _send(method, url, headers, body=None, timeout=25, proxy=None, verify=True):
+    kwargs = {
+        "headers": headers,
+        "timeout": timeout,
+        "verify": verify,
+    }
+    if proxy:
+        kwargs["proxies"] = {"http": proxy, "https": proxy}
+    # 优先使用与 UA 匹配的 Chrome 146 TLS 指纹；老版本 curl_cffi 回退。
+    last_err = None
+    for imp in (SIGN_IMPERSONATE, "chrome136", "chrome"):
+        try:
+            call_kwargs = dict(kwargs)
+            call_kwargs["impersonate"] = imp
+            if method.upper() == "POST":
+                return cffi_requests.post(url, data=body, **call_kwargs)
+            return cffi_requests.get(url, **call_kwargs)
+        except Exception as e:
+            last_err = e
+            msg = str(e).lower()
+            if "impersonate" in msg or "profile" in msg or "not supported" in msg:
+                continue
+            raise
+    raise RuntimeError("curl_cffi 请求失败：%s" % str(last_err)[:160])
+
+
+def _parse_response(resp):
+    status = int(getattr(resp, "status_code", 0) or 0)
+    text = str(getattr(resp, "text", "") or "")
+    if status == 200:
+        try:
+            data = resp.json()
+        except Exception:
+            return status, None, text[:260]
+        if isinstance(data, dict):
+            return status, data, text[:260]
+    return status, None, text[:260]
+
+
+def request_likes(sec_uid, cursor=0, count=18, *, cookie, timeout=25,
+                  proxy=None, verify=True):
+    """请求点赞列表；返回 (http_status, json_dict_or_None, text_snippet)。"""
+    params = build_likes_params(sec_uid, cursor, count)
+    signed_query, extra = sign_query(params, cookie=cookie)
+    headers = _headers(
+        cookie,
+        referer="https://www.douyin.com/user/%s?showTab=like" % urllib.parse.quote(
+            str(sec_uid), safe=""
+        ),
+        extra=extra,
+    )
+    resp = _send("GET", _LIKES_API + "?" + signed_query, headers,
+                 timeout=timeout, proxy=proxy, verify=verify)
+    return _parse_response(resp)
+
+
+def request_bookmarks(cursor=0, count=18, *, cookie, timeout=25,
+                      proxy=None, verify=True):
+    """请求收藏（全部书签）列表；POST body 参与 a_bogus 签名。"""
+    body = "count=%d&cursor=%d" % (
+        max(1, min(50, int(count or 18))),
+        max(0, int(cursor or 0)),
+    )
+    signed_query, extra = sign_query(build_bookmarks_params(), body=body, cookie=cookie)
+    headers = _headers(
+        cookie,
+        referer=("https://www.douyin.com/user/self"
+                 "?from_tab_name=main&showTab=favorite_collection"),
+        extra={
+            "Content-Type": "application/x-www-form-urlencoded",
+            "x-secsdk-csrf-token": "DOWNGRADE",
+            **extra,
+        },
+    )
+    resp = _send("POST", _BOOKMARKS_API + "?" + signed_query, headers, body=body,
+                 timeout=timeout, proxy=proxy, verify=verify)
+    return _parse_response(resp)
+
+
+def _get_signed(api, params, sec_uid, *, cookie, timeout=25,
+                proxy=None, verify=True):
+    signed_query, extra = sign_query(params, cookie=cookie)
+    headers = _headers(
+        cookie,
+        referer="https://www.douyin.com/user/%s" % urllib.parse.quote(
+            str(sec_uid), safe=""
+        ),
+        extra=extra,
+    )
+    resp = _send("GET", api + "?" + signed_query, headers,
+                 timeout=timeout, proxy=proxy, verify=verify)
+    return _parse_response(resp)
+
+
+def request_profile_other(sec_uid, *, cookie, timeout=20, proxy=None, verify=True):
+    """请求作者主页资料接口；返回 (http_status, json_dict_or_None, snippet)。"""
+    return _get_signed(_PROFILE_OTHER_API, build_profile_other_params(sec_uid),
+                       sec_uid, cookie=cookie, timeout=timeout,
+                       proxy=proxy, verify=verify)
+
+
+def request_posts(sec_uid, cursor=0, count=18, *, cookie, timeout=25,
+                  proxy=None, verify=True):
+    """请求作者作品列表（一页）；返回 (http_status, json_dict_or_None, snippet)。"""
+    return _get_signed(_POSTS_API, build_posts_params(sec_uid, cursor, count),
+                       sec_uid, cookie=cookie, timeout=timeout,
+                       proxy=proxy, verify=verify)

@@ -1,0 +1,63 @@
+# 白名单模式：默认忽略一切，只放行项目文件。
+# 新增文件若未入库，必须在这里加一行 !/路径，否则 git 看不见它。
+
+# ---- 根目录：只放行明确列出的文件 ----
+/*
+!/.gitignore
+!/README.md
+!/server.py
+!/requirements.txt
+!/dy/
+!/static/
+!/.github/
+
+# ---- dy/ 业务模块 ----
+/dy/*
+!/dy/__init__.py
+!/dy/account.py
+!/dy/auth.py
+!/dy/author_dir.py
+!/dy/auto.py
+!/dy/blblbdy.py
+!/dy/browser_worker.py
+!/dy/client.py
+!/dy/cooperation.py
+!/dy/db.py
+!/dy/downloader.py
+!/dy/live.py
+!/dy/live_worker.py
+!/dy/links.py
+!/dy/parser.py
+!/dy/sync.py
+!/dy/user.py
+!/dy/util.py
+!/dy/webclient.py
+
+# ---- dy/douyin_sign/ 抖音签名实现 ----
+!/dy/douyin_sign/
+!/dy/douyin_sign/LICENSE
+!/dy/douyin_sign/NOTICE.md
+!/dy/douyin_sign/__init__.py
+!/dy/douyin_sign/abogus.py
+!/dy/douyin_sign/signer.py
+!/dy/douyin_sign/sm3.py
+!/dy/douyin_sign/websign.py
+
+# ---- static/ 前端静态资源 ----
+/static/*
+!/static/app.css
+!/static/app.js
+!/static/app-*.js
+!/static/fav-seed.json
+!/static/index.html
+
+
+# ---- GitHub Actions 工作流 ----
+/.github/*
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/ci.yml
+
+# ---- Python 字节码缓存（全局忽略）----
+__pycache__/
+*.py[cod]

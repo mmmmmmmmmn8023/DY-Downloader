@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="no-referrer">
+  <title>抖音下载器</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23fe2c55'%3E%3Cpath d='M12.53.02C13.84 0 15.14.01 16.44 0c.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.17-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72.02 1.48-.04 2.96-.04 4.44-.99-.32-2.15-.23-3.02.37-.63.41-1.11 1.04-1.36 1.75-.21.51-.15 1.07-.14 1.61.24 1.64 1.82 3.02 3.5 2.87 1.12-.01 2.19-.66 2.77-1.61.19-.33.4-.67.41-1.06.1-1.79.06-3.57.07-5.36.01-4.03-.01-8.05.02-12.07z'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/app.css?v=0.5.24">
+</head>
+<body>
+
+  <!-- 图标精灵：复用 BLBLD 的统一 SVG 图标（不使用 emoji） -->
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true" focusable="false">
+    <symbol id="ic-tv" viewBox="0 0 24 24"><rect width="20" height="15" x="2" y="7" rx="2"/><polyline points="17 2 12 7 7 2"/></symbol>
+    <symbol id="ic-loading" viewBox="0 0 1792 1896.0833"><path stroke="none" fill="currentColor" d="M526 1394q0 53-37.5 90.5T398 1522q-52 0-90-38t-38-90q0-53 37.5-90.5T398 1266t90.5 37.5T526 1394zm498 206q0 53-37.5 90.5T896 1728t-90.5-37.5T768 1600t37.5-90.5T896 1472t90.5 37.5 37.5 90.5zM320 896q0 53-37.5 90.5T192 1024t-90.5-37.5T64 896t37.5-90.5T192 768t90.5 37.5T320 896zm1202 498q0 52-38 90t-90 38q-53 0-90.5-37.5T1266 1394t37.5-90.5 90.5-37.5 90.5 37.5 37.5 90.5zM558 398q0 66-47 113t-113 47-113-47-47-113 47-113 113-47 113 47 47 113zm1170 498q0 53-37.5 90.5T1600 1024t-90.5-37.5T1472 896t37.5-90.5T1600 768t90.5 37.5T1728 896zm-640-704q0 80-56 136t-136 56-136-56-56-136 56-136T896 0t136 56 56 136zm530 206q0 93-66 158.5T1394 622q-93 0-158.5-65.5T1170 398q0-92 65.5-158t158.5-66q92 0 158 66t66 158z"></path></symbol>
+    <symbol id="ic-inbox" viewBox="0 0 118 100"><g stroke="none" fill="currentColor" opacity="0.6"><rect stroke="none" x="26" y="71" width="72" height="29" rx="14.5" fill="currentColor" opacity=".72"></rect> <rect stroke="none" x="0.109375" y="24.0244" width="98.0342" height="73.0255" rx="8.00279" transform="rotate(-11.1891 0.109375 24.0244)" fill="currentColor"></rect> <rect stroke="none" x="6.33203" y="75.1777" width="105.679" height="21.6363" rx="4.32551" transform="rotate(-11.1891 6.33203 75.1777)" fill="currentColor"></rect> <rect stroke="none" x="46.7266" y="72.9278" width="25.5511" height="6.00209" rx="3.00105" transform="rotate(-11.1891 46.7266 72.9278)" fill="currentColor" opacity=".72"></rect> <rect stroke="none" x="77" y="91" width="41" height="9" rx="4.5" fill="currentColor" opacity=".72"></rect> <path stroke="none" d="M104.46 13.7973L116.186 9.92658L117.15 18.0336L104.46 16.3797L104.46 13.7973Z" fill="currentColor" opacity=".72"></path> <path stroke="none" d="M101.489 10.4357L110.109 1.04482L114.728 5.92168L102.284 12.6185L101.489 10.4357Z" fill="currentColor" opacity=".72"></path></g></symbol>
+    <symbol id="ic-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+    <symbol id="ic-error" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M16 16s-1.5-2-4-2-4 2-4 2"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/></symbol>
+    <symbol id="ic-check" viewBox="0 0 16 16"><path stroke="none" fill-rule="evenodd" clip-rule="evenodd" d="M14.3378 3.00678C14.0492 2.74694 13.6046 2.77024 13.3447 3.05882L5.46602 11.809L2.66657 8.69993C2.40673 8.41135 1.96215 8.38805 1.67357 8.64789C1.38498 8.90773 1.36168 9.35232 1.62153 9.6409L4.93385 13.3196C5.11955 13.5259 5.39962 13.5966 5.64967 13.5253C5.78192 13.4929 5.90618 13.4218 6.00416 13.313L14.3898 3.99979C14.6496 3.7112 14.6263 3.26662 14.3378 3.00678Z" fill="currentColor"></path>
+<path stroke="none" d="M13.3447 3.05882L13.9021 3.56067L13.9021 3.56067L13.3447 3.05882ZM14.3378 3.00678L13.8359 3.56414L14.3378 3.00678ZM5.46602 11.809L4.90866 12.3109L5.46602 12.9299L6.02338 12.3109L5.46602 11.809ZM2.66657 8.69993L3.22393 8.19809L3.22393 8.19809L2.66657 8.69993ZM1.67357 8.64789L1.17172 8.09053L1.17172 8.09053L1.67357 8.64789ZM1.62153 9.6409L2.17888 9.13905L2.17888 9.13905L1.62153 9.6409ZM4.93385 13.3196L5.4912 12.8178L5.4912 12.8178L4.93385 13.3196ZM5.64967 13.5253L5.47111 12.7969L5.45752 12.8002L5.44406 12.8041L5.64967 13.5253ZM6.00416 13.313L6.56152 13.8148L6.56152 13.8148L6.00416 13.313ZM14.3898 3.99979L14.9472 4.50163L14.9472 4.50163L14.3898 3.99979ZM13.9021 3.56067C13.8848 3.57991 13.8551 3.58146 13.8359 3.56414L14.8396 2.44942C14.2432 1.91242 13.3244 1.96057 12.7874 2.55697L13.9021 3.56067ZM6.02338 12.3109L13.9021 3.56067L12.7874 2.55697L4.90866 11.3072L6.02338 12.3109ZM6.02338 11.3072L3.22393 8.19809L2.10921 9.20178L4.90866 12.3109L6.02338 11.3072ZM3.22393 8.19809C2.68693 7.60168 1.76812 7.55353 1.17172 8.09053L2.17541 9.20525C2.15618 9.22257 2.12654 9.22102 2.10921 9.20178L3.22393 8.19809ZM1.17172 8.09053C0.575316 8.62754 0.527163 9.54634 1.06417 10.1427L2.17888 9.13905C2.19621 9.15829 2.19465 9.18793 2.17541 9.20525L1.17172 8.09053ZM1.06417 10.1427L4.37649 13.8215L5.4912 12.8178L2.17888 9.13905L1.06417 10.1427ZM4.37649 13.8215C4.76102 14.2485 5.34044 14.3933 5.85527 14.2466L5.44406 12.8041C5.45258 12.8016 5.46061 12.8017 5.46824 12.8039C5.47717 12.8063 5.48577 12.8117 5.4912 12.8178L4.37649 13.8215ZM5.4468 12.8111C5.44921 12.8085 5.45292 12.8052 5.45767 12.8024C5.46225 12.7997 5.46684 12.7979 5.47111 12.7969L5.82823 14.2538C6.10199 14.1866 6.35971 14.039 6.56152 13.8148L5.4468 12.8111ZM13.8324 3.49794L5.4468 12.8111L6.56152 13.8148L14.9472 4.50163L13.8324 3.49794ZM13.8359 3.56414C13.8167 3.54681 13.8151 3.51718 13.8324 3.49794L14.9472 4.50163C15.4842 3.90523 15.436 2.98642 14.8396 2.44942L13.8359 3.56414Z" fill="currentColor"></path></symbol>
+    <symbol id="ic-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="ic-x-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></symbol>
+    <symbol id="ic-x" viewBox="0 0 24 24"><path stroke="none" fill-rule="evenodd" clip-rule="evenodd" d="M4.47 4.47a.75.75 0 0 0 0 1.06l5.54 5.541-5.54 5.54a.75.75 0 0 0 1.06 1.061l5.541-5.54 5.54 5.54a.75.75 0 0 0 1.061-1.06l-5.54-5.54 5.54-5.542a.75.75 0 1 0-1.06-1.06l-5.54 5.54L5.53 4.47a.75.75 0 0 0-1.06 0Z" fill="currentColor"/></symbol>
+    <symbol id="ic-star" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></symbol>
+    <symbol id="ic-battery" viewBox="0 0 24 24"><path d="M15 7h1a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-2"/><path d="M6 7H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h1"/><path d="m11 7-3 5h4l-3 5"/><line x1="22" x2="22" y1="11" y2="13"/></symbol>
+    <symbol id="ic-clock" viewBox="0 0 20 21"><path stroke="none" fill-rule="evenodd" clip-rule="evenodd" d="M10 1.74286C5.02955 1.74286 1 5.7724 1 10.7429C1 15.7133 5.02955 19.7429 10 19.7429C14.9705 19.7429 19 15.7133 19 10.7429C19 5.7724 14.9705 1.74286 10 1.74286ZM10.0006 3.379C14.0612 3.379 17.3642 6.68282 17.3642 10.7426C17.3642 14.8033 14.0612 18.1063 10.0006 18.1063C5.93996 18.1063 2.63696 14.8033 2.63696 10.7426C2.63696 6.68282 5.93996 3.379 10.0006 3.379Z" fill="currentColor"></path><path fill="currentColor" d="M9.99985 6.6521V10.743" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"></path><path fill="currentColor" d="M12.4545 10.7427H10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"></path></symbol>
+    <symbol id="ic-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+    <symbol id="ic-folder" viewBox="0 0 24 24"><path d="m6 14 1.45-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.55 6a2 2 0 0 1-1.94 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.93a2 2 0 0 1 1.66.9l.82 1.2a2 2 0 0 0 1.66.9H18a2 2 0 0 1 2 2v2"/></symbol>
+    <symbol id="ic-refresh" viewBox="0 0 14 14"><path stroke="none" d="M7 2.5416666666666665C4.537728333333334 2.5416666666666665 2.5416666666666665 4.537728333333334 2.5416666666666665 7C2.5416666666666665 9.462258333333335 4.537728333333334 11.458333333333334 7 11.458333333333334C8.228508333333334 11.458333333333334 9.340141666666668 10.962100000000001 10.147058333333336 10.157975000000002C10.342658333333333 9.963033333333334 10.659241666666667 9.963591666666666 10.854158333333334 10.159191666666667C11.0491 10.354775 11.048541666666669 10.671375000000001 10.852941666666666 10.866291666666669C9.866241666666667 11.8496 8.50375 12.458333333333334 7 12.458333333333334C3.985445833333334 12.458333333333334 1.5416666666666667 10.014558333333333 1.5416666666666667 7C1.5416666666666667 3.985445833333334 3.985445833333334 1.5416666666666667 7 1.5416666666666667C10.014558333333333 1.5416666666666667 12.458333333333334 3.985445833333334 12.458333333333334 7C12.458333333333334 7.2046 12.447066666666666 7.406766666666668 12.425058333333334 7.605858333333334C12.394716666666667 7.880358333333334 12.147616666666668 8.078258333333334 11.873116666666668 8.0479C11.598658333333335 8.017558333333334 11.400758333333336 7.770458333333334 11.431116666666668 7.496C11.449066666666667 7.333308333333334 11.458333333333334 7.167841666666667 11.458333333333334 7C11.458333333333334 4.537728333333334 9.462258333333335 2.5416666666666665 7 2.5416666666666665z" fill="currentColor"></path><path stroke="none" d="M10.146441666666668 6.354775000000001C10.341700000000001 6.159533333333334 10.6583 6.159533333333334 10.853558333333332 6.354775000000001L11.958333333333334 7.459566666666667L13.063108333333336 6.354775000000001C13.258366666666667 6.159533333333334 13.574966666666667 6.159533333333334 13.770225 6.354775000000001C13.965466666666668 6.550033333333333 13.965466666666668 6.8666333333333345 13.770225 7.061891666666667L12.415008333333335 8.417091666666668C12.162775 8.669325 11.753891666666668 8.669325 11.501658333333333 8.417091666666668L10.146441666666668 7.061891666666667C9.951200000000002 6.8666333333333345 9.951200000000002 6.550033333333333 10.146441666666668 6.354775000000001z" fill="currentColor"></path></symbol>
+    <symbol id="ic-live" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="ic-gear" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="ic-eraser" viewBox="0 0 24 24"><path stroke="none" fill-rule="evenodd" clip-rule="evenodd" d="M13.751 4.166c0-1.15-.932-2.083-2.083-2.083H8.335c-1.151 0-2.084.933-2.084 2.083v.417H2.293a.625.625 0 1 0 0 1.25H17.71a.625.625 0 1 0 0-1.25H13.75v-.417Zm-1.25.417h-5v-.417c0-.46.373-.833.834-.833h3.333c.46 0 .833.373.833.833v.417ZM4.585 7.708a.625.625 0 0 0-1.25 0v6.796c0 1.665 1.238 3.098 2.93 3.24 1.09.09 2.43.172 3.736.172s2.647-.082 3.736-.173c1.693-.141 2.931-1.574 2.931-3.24V7.709a.625.625 0 0 0-1.25 0v6.796c0 1.048-.772 1.91-1.785 1.994a44.89 44.89 0 0 1-3.632.168c-1.258 0-2.561-.079-3.631-.168-1.013-.085-1.785-.946-1.785-1.995V7.709ZM7.918 8.75c.345 0 .625.28.625.625v2.916a.625.625 0 1 1-1.25 0V9.375c0-.345.28-.625.625-.625Zm4.792.625a.625.625 0 1 0-1.25 0v2.916a.625.625 0 0 0 1.25 0V9.375Z" fill="currentColor"/></symbol>
+    <symbol id="ic-frown" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M16 16s-1.5-2-4-2-4 2-4 2"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/></symbol>
+    <symbol id="ic-chevron-up" viewBox="0 0 10 10"><path stroke="none" d="M4.838 6.184808333333335C4.927425 6.095383333333334 5.0725750000000005 6.095383333333334 5.162 6.184808333333335L2.0928358333333335 3.115621666666667C1.7999283333333338 2.8227274999999996 1.325058333333333 2.8227274999999996 1.0321641666666668 3.115621666666667C0.7392741666666667 3.408511666666668 0.7392741666666667 3.8833858333333335 1.0321641666666668 4.176275833333334L4.101350000000001 7.2454583333333344C4.597675 7.741783333333338 5.402325 7.741783333333338 5.89865 7.2454583333333344L8.96779166666667 4.176275833333334C9.2607 3.8833858333333335 9.2607 3.408511666666668 8.96779166666667 3.115621666666667C8.674950000000004 2.8227274999999996 8.200049999999997 2.8227274999999996 7.9072083333333305 3.115621666666667L4.838 6.184808333333335z" fill="currentColor"></path></symbol>
+    <symbol id="ic-back" viewBox="0 0 16 16"><path stroke="none" d="M5.636343333333333 1.9696666666666665C5.343443333333333 2.262563333333333 5.343443333333333 2.7374333333333336 5.636343333333333 3.0303333333333335L10.547066666666668 7.941049999999999C10.579583333333332 7.973649999999999 10.579583333333332 8.02635 10.547066666666668 8.05895L5.636343333333333 12.96968333333333C5.343443333333333 13.26255 5.343443333333333 13.737449999999999 5.636343333333333 14.030316666666668C5.929229999999999 14.3232 6.4041066666666655 14.3232 6.696996666666665 14.030316666666668L11.607716666666665 9.119599999999998C12.226066666666664 8.50125 12.226066666666664 7.4987499999999985 11.607716666666665 6.8804L6.696996666666665 1.9696666666666665C6.4041066666666655 1.6767766666666664 5.929229999999999 1.6767766666666664 5.636343333333333 1.9696666666666665z" fill="currentColor"></path></symbol>
+  </svg>
+
+  <!-- 顶部导航 -->
+  <div class="navbar">
+    <div class="logo">
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.53.02C13.84 0 15.14.01 16.44 0c.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.17-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72.02 1.48-.04 2.96-.04 4.44-.99-.32-2.15-.23-3.02.37-.63.41-1.11 1.04-1.36 1.75-.21.51-.15 1.07-.14 1.61.24 1.64 1.82 3.02 3.5 2.87 1.12-.01 2.19-.66 2.77-1.61.19-.33.4-.67.41-1.06.1-1.79.06-3.57.07-5.36.01-4.03-.01-8.05.02-12.07z"/></svg>
+      抖音下载器
+    </div>
+    <div class="spacer"></div>
+    <div class="self-chip hidden" id="selfChip" onclick="openSelfView()" title="我的抖音 · 点赞与收藏">
+      <img class="self-chip-avatar hidden" id="selfChipAvatar" src="" alt="" onerror="thumbError(this,'avatar')">
+      <span class="self-chip-fallback" id="selfChipFallback">抖</span>
+      <span class="self-chip-name" id="selfChipName"></span>
+    </div>
+    <div id="autoFloat" onclick="openAutoModal()">
+      <span id="autoFloatDot"></span>
+      <span id="autoFloatText">自动监控中</span>
+    </div>
+    <div class="nav-settings" id="navSettings">
+      <button class="nav-settings-btn" onclick="toggleNavSettings(event)" title="设置" aria-label="设置"><svg class="i"><use href="#ic-gear"/></svg></button>
+      <div class="nav-settings-menu hidden" id="navSettingsMenu">
+        <div class="cookie-status" id="cookieStatus" data-state="empty" title="抖音 Cookie 状态" onclick="openAccountModal(); toggleNavSettings()">
+          <span class="status-dot"></span>
+          <span class="status-text" id="cookieStatusText">未设置 Cookie</span>
+        </div>
+        <div class="nav-settings-item" onclick="openAccountModal(); toggleNavSettings()">账号设置</div>
+        <div class="nav-settings-item" onclick="openHistoryView(); toggleNavSettings()">下载记录</div>
+        <div class="nav-settings-item" onclick="openDlModal(); toggleNavSettings()">下载设置</div>
+        <div class="nav-settings-item" onclick="openSyncModal(); toggleNavSettings()">网盘同步</div>
+        <div class="nav-settings-item" onclick="openAutoModal(); toggleNavSettings()">自动下载</div>
+        <div class="nav-settings-item" onclick="openLiveModal(); toggleNavSettings()">直播录制</div>
+        <button class="nav-settings-item nav-settings-item--logout" onclick="logout(); toggleNavSettings()">登出</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 搜索区 -->
+  <div class="search-section">
+    <div class="search-bar">
+      <input type="text" id="searchInput" placeholder="粘贴抖音分享链接/文案/用户主页链接（可多个）"
+             onkeydown="if(event.key==='Enter') doSearch()">
+      <button id="searchBtn" onclick="doSearch()">搜索</button>
+    </div>
+    <div class="fav-up-section">
+      <div class="fav-up-head">
+        <span class="fav-up-title"><svg class="i"><use href="#ic-star"/></svg>常用作者（点击打开，右侧叉号移除）</span>
+        <button class="btn-text fav-up-more" id="favUpMore" onclick="toggleFavUpExpand()">更多</button>
+        <button class="fav-up-add" id="favUpBtn" onclick="toggleFavCurrent()" title="把当前作者加入/移出常用作者" disabled><svg class="i"><use href="#ic-star"/></svg>收藏当前</button>
+      </div>
+      <div class="fav-up-list" id="favUpList"></div>
+    </div>
+  </div>
+
+  <!-- 作者信息卡（解析结果来自同一作者时显示） -->
+  <div class="user-card hidden" id="userCard">
+    <div class="user-info">
+      <div class="avatar-wrap">
+        <img class="avatar" id="userAvatar" src="" alt="" onerror="this.style.display='none'">
+      </div>
+      <div class="details">
+        <div class="name-row">
+          <span class="name" id="userName"></span>
+          <span class="uid-badge" id="userUid"></span>
+          <button type="button" class="monitor-btn" id="userMonitorBtn" onclick="toggleMonitorCurrent()" title="把当前作者加入/移出自动监控列表">+ 监控</button>
+        </div>
+        <div class="sign" id="userSign"></div>
+        <div class="stats">
+          <span class="stat"><b id="userItemCountLabel">作品数</b><span id="userItemCount" class="uc-date">-</span></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tab 栏 -->
+  <div class="tabs hidden" id="tabs">
+    <div class="tab active" data-tab="all" onclick="switchTab('all')">
+      全部作品 <span class="count" id="tabCountAll">0</span>
+    </div>
+    <div class="dyn-filter-tabs" id="dynFilterTabs"></div>
+    <div class="tab-actions">
+      <span id="selectedCount" class="selected-count"></span>
+      <label id="selectAllArea" style="display:none;">
+        <input type="checkbox" id="selectAllCheckbox" onchange="toggleSelectAll(this.checked)">
+        全选
+      </label>
+      <button class="btn-batch-all" id="downloadAllBtn" onclick="downloadAllItems()">下载全部</button>
+      <button class="btn-batch" id="batchBtn" onclick="batchDownload()" disabled>批量下载</button>
+    </div>
+  </div>
+
+  <!-- 内容列表 -->
+  <div class="content" id="content">
+    <div class="empty">
+      <div class="icon"><svg class="i"><use href="#ic-tv"/></svg></div>
+      <div>粘贴抖音分享链接 / 文案 / 用户主页链接开始搜索</div>
+    </div>
+  </div>
+
+  <!-- 我的抖音（点赞 / 收藏） -->
+  <div class="self-view hidden" id="selfView">
+    <div class="self-header">
+      <div class="avatar-wrap">
+        <img class="avatar" id="selfViewAvatar" src="" alt="" onerror="thumbError(this,'avatar')">
+        <div class="avatar-fallback" id="selfViewAvatarFallback">抖</div>
+      </div>
+      <div class="s-meta">
+        <div class="s-name"><span id="selfViewName">我的抖音</span></div>
+        <div class="s-uid" id="selfViewUid"></div>
+      </div>
+      <button class="back-btn" onclick="closeSelfView()"><svg class="i"><use href="#ic-back"/></svg>返回</button>
+    </div>
+    <div class="self-tabs" id="selfTabs">
+      <div class="self-tab active" data-stab="likes" onclick="switchSelfTab('likes')">
+        点赞 <span class="s-count" id="selfLikeCount">0</span>
+      </div>
+      <div class="self-tab" data-stab="favorites" onclick="switchSelfTab('favorites')">
+        收藏 <span class="s-count" id="selfFavCount">0</span>
+      </div>
+    </div>
+    <div class="self-content" id="selfContent"></div>
+  </div>
+
+  <!-- 下载进度面板 -->
+  <div class="download-panel collapsed" id="downloadPanel">
+    <div class="panel-header" role="button" tabindex="0" aria-expanded="false" aria-controls="downloadList"
+         onclick="toggleDownloadPanel()" title="点击展开/收起"
+         onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleDownloadPanel()}">
+      <span class="dl-title">下载任务</span>
+      <span class="dl-stats" id="dlStats"></span>
+      <span class="dl-actions">
+        <button class="dl-clear" title="清空已结束任务（保留进行中/排队）" aria-label="清空已结束任务" onclick="event.stopPropagation();clearTasks()"><svg class="i"><use href="#ic-eraser"/></svg></button>
+        <span class="collapse-btn" id="dlCollapseBtn"><svg class="i"><use href="#ic-chevron-up"/></svg></span>
+      </span>
+    </div>
+    <div class="panel-body" id="downloadList"></div>
+  </div>
+
+  <!-- 下载记录面板 -->
+  <div class="history-view hidden" id="historyView" onclick="if(event.target===this)closeHistoryView()">
+    <div class="history-panel settings-modal">
+      <div class="settings-modal-head">
+        <span class="history-title">下载记录</span>
+        <button class="history-close" onclick="closeHistoryView()" title="关闭" aria-label="关闭"><svg class="i"><use href="#ic-x"/></svg></button>
+      </div>
+      <div class="history-pager-top" id="historyPagerTop" style="display:none">
+        <div id="historyPagination" class="page-nav"></div>
+      </div>
+      <div class="history-toolbar">
+        <div class="history-filter hidden" id="historyFilter">
+          <label class="history-filter-label">
+            <input type="checkbox" id="historyOnlyCurrent" onchange="toggleHistoryFilter(this.checked)">
+            仅看当前作者：<span id="historyFilterName"></span>
+          </label>
+        </div>
+        <div class="history-search">
+          <div class="history-search-box">
+            <svg class="i"><use href="#ic-search"/></svg>
+            <input type="search" id="historySearchInput" placeholder="搜索标题 / 作者 / ID"
+                   onkeydown="if(event.key==='Enter')doHistorySearch()">
+          </div>
+          <button class="btn-secondary" onclick="doHistorySearch()">搜索</button>
+          <button class="btn-text" onclick="clearHistorySearch()">清除</button>
+        </div>
+      </div>
+      <div class="history-body" id="historyBody">
+        <div class="empty"><div class="icon"><svg class="i"><use href="#ic-inbox"/></svg></div><div>加载中…</div></div>
+      </div>
+      <div class="history-footer">
+        <div class="history-footer-top">
+          <span class="history-stat" id="historyStat"></span>
+          <button class="btn-clear-history" id="historyClearBtn" onclick="confirmClearHistory()">清空全部记录</button>
+          <button class="btn-secondary" onclick="closeHistoryView()">关闭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 通用确认/提示弹窗 -->
+  <div class="modal-overlay" id="confirmModal" onclick="if(event.target===this)resolveConfirm(false)">
+    <div class="modal confirm-modal">
+      <div class="modal-header" style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+        <h3 id="confirmTitle" style="margin-bottom:0;">确认</h3>
+        <button class="history-close" onclick="resolveConfirm(false)" title="关闭">&times;</button>
+      </div>
+      <div class="confirm-body">
+        <div class="confirm-message" id="confirmMessage"></div>
+        <ul class="confirm-lines" id="confirmLines"></ul>
+        <div class="confirm-foot" id="confirmFoot"></div>
+      </div>
+      <div class="account-row-actions" style="margin-top:16px;">
+        <button class="btn-primary" id="confirmOkBtn" onclick="resolveConfirm(true)">确定</button>
+        <button class="btn-secondary" id="confirmCancelBtn" onclick="resolveConfirm(false)">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 账号设置弹窗 -->
+  <div class="modal-overlay" id="accountModal" onclick="if(event.target===this)closeAccountModal()">
+    <div class="modal settings-modal account-modal">
+      <div class="settings-modal-head">
+        <h3>账号设置</h3>
+        <button class="history-close" onclick="closeAccountModal()" title="关闭" aria-label="关闭"><svg class="i"><use href="#ic-x"/></svg></button>
+      </div>
+      <div class="settings-modal-body">
+        <div class="auto-adv-block" id="cookieBlock">
+          <div class="sync-block-head"><span class="auto-section-title">抖音 Cookie</span></div>
+          <p class="cookie-hint">
+            浏览器登录抖音 → F12 → Network / Application → 复制 Cookie 请求头整段，粘贴到下方输入框保存。
+          </p>
+          <div class="cookie-input-row">
+            <input type="text" id="cookieInput" placeholder="粘贴抖音 Cookie（整段 Cookie 头）" autocomplete="off" spellcheck="false">
+            <button id="cookieVerifyBtn" class="btn-secondary" onclick="verifyCookie()">检测</button>
+          </div>
+          <div id="cookieVerifyStatus" class="auto-adv-foot" style="margin-top:6px;">正在读取 Cookie 状态…</div>
+          <div class="account-row-actions">
+            <button class="btn-primary" onclick="saveCookie()">保存 Cookie</button>
+            <button class="btn-secondary" onclick="clearCookie()">清除 Cookie</button>
+          </div>
+          <div class="auto-adv-foot" style="margin-top:6px;">Cookie 只保存在服务端，不会回显；检测有效性使用纯 HTTP 校验，通常 1 秒内返回结果。</div>
+        </div>
+
+        <div class="auto-adv-block">
+          <div class="sync-block-head"><span class="auto-section-title">账号与密码</span></div>
+          <label class="dl-form-label">账号</label>
+          <input type="text" id="pwdUser" class="pwd-input" autocomplete="username" placeholder="登录账号">
+          <label class="dl-form-label">原密码</label>
+          <input type="password" id="pwdOld" class="pwd-input" autocomplete="current-password" placeholder="当前密码">
+          <label class="dl-form-label">新密码 <span style="font-weight:400;opacity:.7;">（只改账号可留空）</span></label>
+          <input type="password" id="pwdNew" class="pwd-input" autocomplete="new-password" placeholder="留空则不改密码" onkeydown="if(event.key==='Enter')submitPwd()">
+          <div class="auto-adv-foot" style="margin-top:8px;">
+            改完立即生效，当前浏览器会自动换成新令牌；其它已登录的设备需用新账号密码重新登录。
+          </div>
+          <div id="pwdErr" class="login-error" style="min-height:0;margin-top:6px;"></div>
+          <button class="btn-primary" style="display:block;margin:6px auto 0;" id="pwdSubmitBtn" onclick="submitPwd()">保存账号密码</button>
+        </div>
+
+        <div class="auto-adv-block" style="margin-top:10px;">
+          <div class="sync-block-head"><span class="auto-section-title">备份与恢复</span></div>
+          <p class="cookie-hint">
+            导出包含：下载设置、自动监控配置与监控作者、网盘同步设置、作者目录映射、登录凭据、抖音 Cookie、百度网盘应用/授权凭据；可选下载记录。
+          </p>
+          <label class="auto-check-label">
+            <input type="checkbox" id="backupIncludeHistory">
+            <span>同时导出下载记录（文件会变大）</span>
+          </label>
+          <div class="account-row-actions" style="margin-top:8px;">
+            <button class="btn-primary" onclick="exportBackup()">导出备份</button>
+            <button class="btn-secondary" onclick="document.getElementById('backupFileInput').click()">导入备份</button>
+            <input type="file" id="backupFileInput" accept=".json,application/json" style="display:none" onchange="importBackup(this)">
+          </div>
+          <div id="backupStatus" class="auto-adv-foot" style="margin-top:6px;"></div>
+          <div class="auto-adv-foot" style="margin-top:6px;">
+            导入是「合并覆盖」：设置/自动监控/网盘配置会覆盖当前值，作者目录按 UID 更新，下载记录按作品 ID 去重追加，不会删除现有记录。
+          </div>
+        </div>
+
+        <div class="auto-adv-block" style="margin-top:10px;">
+          <div class="sync-block-head"><span class="auto-section-title">运行日志</span></div>
+          <div class="account-row-actions" style="margin-top:8px;">
+            <button class="btn-secondary" onclick="downloadLogs()">下载最近日志</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-actions" style="margin-top:10px;">
+        <button class="btn-secondary" onclick="closeAccountModal()">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 下载设置弹窗（下载行为 + 保存与命名，结构与 BLBLD 对齐） -->
+  <div class="modal-overlay" id="dlModal" onclick="if(event.target===this)closeDlModal()">
+    <div class="modal settings-modal">
+      <div class="settings-modal-head">
+        <h3>下载设置</h3>
+        <button class="history-close" onclick="closeDlModal()" title="关闭" aria-label="关闭"><svg class="i"><use href="#ic-x"/></svg></button>
+      </div>
+      <div class="settings-modal-body">
+
+        <div class="auto-adv-block">
+          <div class="sync-block-head"><span class="auto-section-title">下载行为</span></div>
+          <div class="auto-adv-row">
+            <label class="auto-adv-label">
+              <span class="adv-name">下载线程</span>
+              <input type="number" id="threadCountInput" class="auto-adv-input" min="1" max="8" placeholder="2">
+              <span class="date-hint">1-8，单视频提速</span>
+            </label>
+            <label class="auto-adv-label">
+              <span class="adv-name">并发任务</span>
+              <input type="number" id="maxConcurrentInput" class="auto-adv-input" min="1" max="8" placeholder="2">
+              <span class="date-hint">1-8，同时下载的作品数</span>
+            </label>
+            <label class="auto-adv-label">
+              <span class="adv-name">下载限速</span>
+              <input type="number" id="speedLimitInput" class="auto-adv-input" min="0" placeholder="0">
+              <span class="date-hint">KB/s，0=不限速</span>
+            </label>
+            <label class="auto-adv-label">
+              <span class="adv-name">时长上限</span>
+              <input type="number" id="maxDurationInput" class="auto-adv-input" min="0" placeholder="0">
+              <span class="date-hint">分钟，超出不下载</span>
+            </label>
+          </div>
+          <label class="auto-adv-notify" style="margin-top:8px;">
+            <span class="adv-name">HTTP 代理</span>
+            <input type="text" id="proxyInput" placeholder="如 http://127.0.0.1:7890，留空=直连">
+          </label>
+          <div class="auto-adv-foot">下载线程数越大单视频越快；限速时自动单线程；并发任务数决定同时下载几个作品；图文作品内部最多 3 张图片并发。下载限速填 0 表示不限速；时长上限填 0 表示不限。代理对所有解析和下载请求生效。</div>
+        </div>
+
+        <div class="auto-adv-block">
+          <div class="sync-block-head"><span class="auto-section-title">保存与命名</span></div>
+          <label class="dl-form-label">下载保存位置</label>
+          <input type="text" id="downloadDirInput" placeholder="默认：程序目录下 downloads">
+          <div class="dl-label-row">
+            <label class="dl-form-label">文件夹结构 <span class="help-btn" onclick="toggleHelp('folderHelp')" title="查看变量说明">?</span></label>
+          </div>
+          <input type="text" id="folderTemplateInput" placeholder="默认：{author}/{type}/{date}-{title}">
+          <div id="folderHelp" class="help-detail" style="display:none">
+            <strong>可用变量：</strong><br>
+            <code>{author}</code> 作者昵称 &nbsp; <code>{title}</code> 作品标题<br>
+            <code>{date}</code> 发布日期(2026-12-04) &nbsp; <code>{id}</code> 作品ID<br>
+            <code>{uid}</code> 作者UID &nbsp; <code>{type}</code> 类型(视频/图文)<br><br>
+            <strong>说明：</strong><br>
+            用 <code>/</code> 分隔子文件夹；标题里的 emoji 和 <code>:*?"&lt;&gt;|</code> 等非法字符会自动替换为下划线。
+          </div>
+          <label class="dl-form-label">文件命名 <span class="help-btn" onclick="toggleHelp('fileHelp')" title="查看变量说明">?</span></label>
+          <input type="text" id="fileTemplateInput" placeholder="默认：{title}-{author}-{id}">
+          <div id="fileHelp" class="help-detail" style="display:none">
+            <strong>可用变量：</strong><br>
+            <code>{author}</code> 作者昵称 &nbsp; <code>{title}</code> 作品标题<br>
+            <code>{date}</code> 发布日期 &nbsp; <code>{id}</code> 作品ID &nbsp; <code>{uid}</code> 作者UID &nbsp; <code>{type}</code> 类型<br><br>
+            <strong>说明：</strong><br>
+            文件名不可用 <code>/</code> 或 <code>\</code> 分文件夹（会被替换为下划线）；非法字符与 emoji 会自动替换。
+          </div>
+        </div>
+
+      </div>
+      <div class="modal-actions" style="margin-top:10px;">
+        <button class="btn-primary" id="saveDlBtn" onclick="saveDlSettings()">保存设置</button>
+        <button class="btn-secondary" onclick="closeDlModal()">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 网盘同步弹窗（百度网盘） -->
+  <div class="modal-overlay" id="syncModal" onclick="if(event.target===this)closeSyncModal()">
+    <div class="modal settings-modal">
+      <div class="settings-modal-head">
+        <h3>网盘同步</h3>
+        <button class="history-close" onclick="closeSyncModal()" title="关闭" aria-label="关闭"><svg class="i"><use href="#ic-x"/></svg></button>
+      </div>
+      <div class="sync-status auto-status-sticky" id="syncStatusBox"><span class="status-pill"><i class="dot"></i>正在读取状态…</span></div>
+      <div class="settings-modal-body">
+
+        <div class="sync-block sync-auth" id="syncAuthSection">
+          <div class="sync-block-head">
+            <span class="auto-section-title">百度网盘授权<span class="help-btn" onclick="toggleHelp('syncAuthHelp')" title="查看授权具体操作">?</span></span>
+            <span class="sync-auth-done" id="syncAuthDone">
+              <span><svg class="i"><use href="#ic-check"/></svg>已连接</span>
+              <button class="btn-text" onclick="syncAuthChange()">更换账号</button>
+            </span>
+          </div>
+          <div class="sync-auth-form">
+            <button class="btn-secondary" onclick="syncAuthStart()">打开授权页</button>
+            <input type="text" id="syncAuthCode" placeholder="粘贴授权码">
+            <button class="btn-primary" onclick="syncAuthSubmit()">提交</button>
+          </div>
+          <div class="auto-adv-foot">点「打开授权页」登录百度账号，复制授权码粘贴后提交。仅换机器或重装后才需重新授权。</div>
+          <div id="syncAuthHelp" class="help-detail" style="display:none">
+            <strong>前置条件：先配置百度网盘应用凭据</strong><br>
+            本项目使用你自己的百度应用凭据（不使用任何第三方内置密钥）。可在项目环境中配置，
+            或在 <code>data/</code> 目录下建 <code>.baidu_app.json</code>（内容为
+            <code>{"api_key": "...", "secret_key": "..."}</code>，权限 600）。<br><br>
+            <strong>凭据从哪来：</strong>打开百度网盘开放平台控制台
+            <code>pan.baidu.com/union/console</code> → 创建「应用接入」类型应用 →
+            记录 AppKey（即 api_key）与 SecretKey。<br><br>
+            <strong>授权三步</strong><br>
+            <code>1</code> 点「打开授权页」，用要同步的百度账号登录并同意授权<br>
+            <code>2</code> 页面会显示一串授权码，复制它<br>
+            <code>3</code> 回到这里粘贴进输入框，点「提交」<br><br>
+            <strong>提交成功后</strong>，网盘授权凭据保存在服务端数据目录，之后自动免授权；
+            换机器或重装才需重新授权。<br><br>
+            <strong>常见问题</strong><br>
+            • 提示「未配置百度网盘应用凭据」→ 先按上面的说明配置凭据后重试<br>
+            • 提示「授权码看起来不完整」→ 授权码没复制全，重新复制一次<br>
+            • 授权成功但仍不上传 → 检查「同步规则」里的总开关与上传时段
+          </div>
+        </div>
+
+        <div class="sync-block">
+          <div class="sync-block-head">
+            <span class="auto-section-title">同步规则</span>
+          </div>
+          <label class="auto-check-label">
+            <input type="checkbox" id="syncEnabled">
+            <span>启用自动同步（下载完成后自动上传新文件）</span>
+          </label>
+          <label class="dl-form-label">网盘目录 <span>(实际 /apps/blblbdy/<b id="syncRemoteHint">douyin</b>)</span></label>
+          <input type="text" id="syncRemoteDir" placeholder="douyin">
+          <div class="sync-rules-grid">
+            <div class="sync-inline">
+              <label>同名文件</label>
+              <select id="syncOnDup">
+                <option value="overwrite">覆盖（推荐）</option>
+                <option value="skip">跳过（保留云端旧版本）</option>
+              </select>
+            </div>
+            <div class="sync-inline">
+              <label>等待稳定</label>
+              <input type="number" id="syncSettle" class="auto-adv-input" min="0" placeholder="300">
+              <label>秒</label>
+            </div>
+            <div class="sync-inline">
+              <label>扫描间隔</label>
+              <input type="number" id="syncInterval" class="auto-adv-input" min="15" placeholder="60">
+              <label>秒</label>
+            </div>
+            <div class="sync-inline">
+              <label>上传限速</label>
+              <input type="number" id="syncSpeedLimit" class="auto-adv-input" min="0" step="1" placeholder="0">
+              <label>KB/s</label>
+            </div>
+            <div class="sync-inline" style="grid-column: 1 / -1">
+              <label>上传时段</label>
+              <input type="time" id="syncWindowStart" class="live-date" style="width:110px"
+                     title="开始时间；两个都留空 = 全天可传">
+              <label>至</label>
+              <input type="time" id="syncWindowEnd" class="live-date" style="width:110px"
+                     title="结束时间；支持跨零点，如 开始 23:00 / 结束 06:00">
+              <button class="btn-text" onclick="clearSyncWindow()" title="清空 = 全天可传">清空</button>
+              <label style="margin-left:8px;color:#6e7681;font-size:11px;">都留空 = 全天可传</label>
+            </div>
+          </div>
+          <div class="auto-adv-foot">同名文件：云端已存在时覆盖还是跳过。<br>等待稳定：文件最后修改后至少等这么久才上传，避免传半成品。<br>扫描间隔：自动检查新文件的周期。<br>上传限速：限制上传到网盘的速率，避免占用过多带宽与服务器资源。<br>上传时段：只在指定时间段上传，留空则全天可传。</div>
+        </div>
+
+        <div class="sync-block">
+          <div class="sync-block-head">
+            <span class="auto-section-title">上传后清理服务器文件</span>
+          </div>
+          <label class="auto-check-label">
+            <input type="checkbox" id="syncDeleteLocal" onchange="syncRetentionToggle()">
+            <span>上传成功后删除本地文件，并清空留下的空文件夹</span>
+          </label>
+          <div class="sync-rules-grid">
+            <div class="sync-inline" id="syncRetentionRow">
+              <label>普通文件保留</label>
+              <input type="number" id="syncRetention" class="auto-adv-input" min="0" max="8760" placeholder="168" title="填 0 = 传完立即删；最多 8760 小时（365 天）">
+              <label>小时</label>
+            </div>
+            <div class="sync-inline" id="syncRecordRetentionRow">
+              <label>录播文件保留</label>
+              <input type="number" id="syncRecordRetention" class="auto-adv-input" min="0" max="8760" placeholder="168" title="填 0 = 传完立即删；最多 8760 小时（365 天）">
+              <label>小时</label>
+            </div>
+          </div>
+          <div class="auto-adv-foot" style="margin-top:0;">只删下载子目录；downloads 根目录和有其他文件的目录不动。默认关闭。填 0 = 传完立即删。<br>普通文件与录播文件分别用各自保留小时数；保留时间按「上传完成时间」算，期间手动改过的文件会跳过不删。</div>
+        </div>
+
+        <div class="sync-block">
+          <div class="sync-block-head">
+            <span class="auto-section-title">设置与下载记录备份</span>
+          </div>
+          <label class="auto-check-label">
+            <input type="checkbox" id="syncMetaEnabled">
+            <span>自动备份设置与下载记录到百度网盘</span>
+          </label>
+          <div class="sync-rules-grid">
+            <div class="sync-inline">
+              <label>备份间隔</label>
+              <input type="number" id="syncMetaInterval" class="auto-adv-input" min="1" max="168" placeholder="24">
+              <label>小时</label>
+            </div>
+            <div class="sync-inline">
+              <label class="auto-check-label">
+                <input type="checkbox" id="syncMetaHistory">
+                <span>包含下载记录</span>
+              </label>
+            </div>
+          </div>
+          <div class="sync-inline" style="margin-top:8px;align-items:center;flex-wrap:wrap;">
+            <span id="syncMetaStatus" style="color:#8b949e;font-size:12px;">尚未备份</span>
+            <button class="btn-secondary" type="button" onclick="syncBackupNow(this)">立即备份到网盘</button>
+            <button class="btn-secondary" type="button" onclick="syncRestoreBackup(this)">从网盘恢复最新备份</button>
+          </div>
+          <div class="auto-adv-foot">每次备份上传到 <code>网盘目录/抖音账号昵称/backup/</code>：<code>dydl-backup-latest.json</code> + 时间戳归档，网盘保留最近 5 份。可用「从网盘恢复最新备份」直接恢复（恢复前自动做本地数据库快照），也可下载后在本项目「账号设置 → 备份与恢复」导入。包含下载设置、自动监控、网盘同步设置、作者目录映射、下载记录、登录凭据和抖音 Cookie；不包含百度网盘应用/授权凭据。</div>
+        </div>
+
+        <div class="sync-block">
+          <div class="sync-block-head">
+            <span class="auto-section-title">最近同步</span>
+          </div>
+          <div class="auto-log sync-recent" id="syncRecent"></div>
+        </div>
+
+        <div class="sync-block">
+          <div class="sync-block-head">
+            <span class="auto-section-title">实时日志 <span class="status-pill inline" id="syncRunPill"><i class="dot"></i><span id="syncRunText">空闲</span></span></span>
+            <span class="auto-log-actions">
+              <button class="btn-text" onclick="exportSyncLog()">导出</button>
+              <button class="btn-text" onclick="clearSyncLog()">清空</button>
+            </span>
+          </div>
+          <div id="syncLog" class="auto-log"></div>
+        </div>
+      </div>
+      <div class="modal-actions" style="margin-top:10px;">
+        <button class="btn-text" style="margin-right:auto;" onclick="syncResetFailed()" title="重试所有失败的记录">重置失败</button>
+        <button class="btn-secondary" onclick="syncScanNow()">立即扫描</button>
+        <button class="btn-primary" onclick="saveSyncConfig()">保存设置</button>
+        <button class="btn-secondary" onclick="closeSyncModal()">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 自动下载弹窗 -->
+  <div class="modal-overlay" id="autoModal" onclick="if(event.target===this)closeAutoModal()">
+    <div class="modal settings-modal">
+      <div class="settings-modal-head">
+        <h3>自动下载</h3>
+        <button class="history-close" onclick="closeAutoModal()" title="关闭" aria-label="关闭"><svg class="i"><use href="#ic-x"/></svg></button>
+      </div>
+      <div class="sync-status auto-status-sticky" id="autoStatusBox"><span class="status-pill"><i class="dot"></i>正在读取状态…</span></div>
+      <div class="settings-modal-body">
+        <div class="sync-block">
+          <div class="sync-block-head">
+            <span class="auto-section-title">监控作者</span>
+            <span class="auto-up-quick">
+              <button class="btn-text" onclick="enableAllAutoUp()">全选/反选</button>
+              <button class="btn-text auto-up-more" id="autoUpMore" onclick="toggleAutoUpExpand()">更多</button>
+            </span>
+          </div>
+          <div class="auto-up-list" id="autoUpList"></div>
+          <div class="auto-add-row">
+            <input type="text" id="autoUidInput" placeholder="输入 sec_uid 或主页链接手动添加">
+            <button class="btn-secondary" onclick="addAutoUpManually()">添加</button>
+            <button id="autoCheckBtn" class="btn-primary" onclick="autoCheckNow()">立即检查</button>
+          </div>
+          <div class="auto-adv-foot">点击作者切换启用/停用（只影响自动下载）；点 × 移出列表。也可在作者主页点「+ 监控」添加。</div>
+        </div>
+
+        <div class="sync-block">
+          <div class="sync-block-head">
+            <span class="auto-section-title">检查范围与频率</span>
+          </div>
+          <div class="live-cfg-row">
+            <label class="auto-adv-input-label" for="autoCutoffDate">起始日期</label>
+            <input type="date" id="autoCutoffDate" class="live-date" onchange="saveAutoCutoffDate()">
+            <span class="live-unit">只下载该日期当天及之后的内容</span>
+          </div>
+          <div class="live-cfg-row">
+            <label class="auto-check-label">
+              <input type="checkbox" id="autoScheduleToggle" onchange="toggleAutoSchedule()">
+              <span>定时检查</span>
+            </label>
+            <select id="autoIntervalSel" class="live-sel" onchange="saveAutoInterval()" disabled>
+              <option value="5">5 分钟</option>
+              <option value="10">10 分钟</option>
+              <option value="15">15 分钟</option>
+              <option value="30" selected>30 分钟</option>
+              <option value="60">1 小时</option>
+              <option value="120">2 小时</option>
+              <option value="360">6 小时</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="sync-block">
+          <div class="sync-block-head">
+            <span class="auto-section-title">高级设置</span>
+          </div>
+          <div class="live-cfg-row">
+            <label class="auto-adv-label">
+              <span class="adv-name">风控冷却</span>
+              <input type="number" id="autoCooldown" class="auto-adv-input" min="0" placeholder="30">
+              <span class="date-hint">分钟，连续失败跳过该作者</span>
+            </label>
+            <label class="auto-adv-notify" style="flex:1 1 auto;">
+              <span class="adv-name">完成通知</span>
+              <input type="text" id="autoNotifyUrls" placeholder="企业微信群机器人 webhook（含 ?key= 的完整地址）" autocomplete="off">
+            </label>
+          </div>
+          <div class="auto-adv-foot">完成通知：自动检查完成后推送到企业微信群机器人（微信可收）。留空关闭。高级设置通过底部「保存设置」统一提交。</div>
+        </div>
+
+        <div class="sync-block">
+          <div class="sync-block-head">
+            <span class="auto-section-title">实时日志 <span class="status-pill inline" id="autoRunPill"><i class="dot"></i><span id="autoRunText">空闲</span></span></span>
+            <span class="auto-log-actions">
+              <button class="btn-text" onclick="exportAutoLog()">导出</button>
+              <button class="btn-text" onclick="clearAutoLog()">清空</button>
+            </span>
+          </div>
+          <div id="autoLogBox" class="auto-log"></div>
+        </div>
+      </div>
+      <div class="modal-actions" style="margin-top:10px;">
+        <button class="btn-primary" id="autoSaveBtn" onclick="saveAutoConfig()">保存设置</button>
+        <button class="btn-secondary" onclick="closeAutoModal()">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 直播录制弹窗 -->
+  <div class="modal-overlay" id="liveModal" onclick="if(event.target===this)closeLiveModal()">
+    <div class="modal settings-modal">
+      <div class="settings-modal-head">
+        <h3>直播录制</h3>
+        <button class="history-close" onclick="closeLiveModal()" title="关闭" aria-label="关闭"><svg class="i"><use href="#ic-x"/></svg></button>
+      </div>
+      <div class="sync-status auto-status-sticky" id="liveStatusBox"><span class="status-pill"><i class="dot"></i>正在读取状态…</span></div>
+      <div class="settings-modal-body">
+        <div class="sync-block">
+          <div class="sync-block-head">
+            <span class="auto-section-title">录制设置</span>
+            <span class="status-pill" id="liveCfgState"></span>
+          </div>
+          <label class="auto-check-label">
+            <input type="checkbox" id="liveEnabled">
+            <span>开启录播总开关（关闭时禁止任何录制）</span>
+          </label>
+          <div class="live-cfg-row">
+            <label class="auto-adv-input-label" for="liveQn">画质</label>
+            <select id="liveQn" class="live-sel">
+              <option value="10000">原画</option>
+              <option value="400">蓝光</option>
+              <option value="250">超清</option>
+              <option value="150">高清</option>
+              <option value="80">流畅</option>
+            </select>
+            <label class="auto-adv-input-label" for="liveSegment">分段</label>
+            <input type="number" id="liveSegment" class="auto-adv-input" min="0" max="360" step="5" value="30">
+            <span class="live-unit">分钟</span>
+          </div>
+          <div class="live-cfg-row">
+            <label class="auto-adv-input-label" for="liveDelay">断流重连</label>
+            <input type="number" id="liveDelay" class="auto-adv-input" min="5" max="600" step="5" value="30">
+            <span class="live-unit">秒</span>
+            <label class="auto-adv-input-label" for="liveMaxRetry">最多重连</label>
+            <input type="number" id="liveMaxRetry" class="auto-adv-input" min="0" max="100" value="10">
+            <span class="live-unit">次</span>
+          </div>
+          <div class="auto-adv-foot">
+            分段填 0 表示整场一个文件；断流重连针对录制异常中断后的自动恢复。<br>
+            总开关关闭时所有录制入口（含手动录制）都会被拒绝。<br>
+            自动录播还需在「自动下载 → 监控作者」给对应作者点亮「录播」，系统每 90 秒独立检测一次开播（不受定时检查开关影响）。<br>
+            保存位置：下载目录/&lt;抖音账号昵称&gt;/录播/&lt;主播昵称&gt;/。
+          </div>
+        </div>
+
+        <div class="sync-block">
+          <div class="sync-block-head">
+            <span class="auto-section-title">手动录制</span>
+          </div>
+          <div class="sync-auth-form">
+            <input type="text" id="liveUrlInput" placeholder="https://live.douyin.com/房间号" autocomplete="off" spellcheck="false"
+                   onkeydown="if(event.key==='Enter')liveStart()">
+            <button class="btn-secondary" id="liveStartBtn" onclick="liveStart()">开始录制</button>
+          </div>
+          <div class="auto-adv-foot">
+            在浏览器打开主播直播间，复制地址栏链接（如 https://live.douyin.com/646041702694）粘贴到上方，原流直录 .flv 不转码，保存到「下载目录/抖音账号昵称/录播/主播昵称/」。仅主播正在开播时可录制；获取直播流可能需要 10~30 秒。
+          </div>
+        </div>
+
+        <div class="sync-block">
+          <div class="sync-block-head">
+            <span class="auto-section-title">录制任务</span>
+          </div>
+          <div id="liveSessionsBox" class="live-sessions"></div>
+        </div>
+
+        <div class="sync-block">
+          <div class="sync-block-head">
+            <span class="auto-section-title">实时日志</span>
+            <button class="btn-text" onclick="clearLiveLogDisplay()">清空显示</button>
+          </div>
+          <div id="liveLog" class="auto-log"></div>
+        </div>
+      </div>
+      <div class="modal-actions" style="margin-top:10px;">
+        <button class="btn-primary" id="liveSaveBtn" onclick="saveLiveConfig()">保存设置</button>
+        <button class="btn-secondary" onclick="closeLiveModal()">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 作者信息页脚（与 BLBLD 一致：卡片胶囊） -->
+  <footer class="app-footer">
+    <div class="footer-card">
+      <span class="footer-brand">抖音下载器</span>
+      <span class="footer-sep">·</span>
+      <a href="https://github.com/mmmmmmmmmn8023" target="_blank" rel="noopener">GitHub</a>
+      <span class="footer-sep">·</span>
+      <a href="mailto:mmmmmmmmmn8023@qq.com">联系邮箱</a>
+    </div>
+  </footer>
+
+  <!-- 登录门 -->
+  <div class="modal-overlay" id="loginOverlay">
+    <div class="modal login-card">
+      <h3>登录</h3>
+      <label class="sr-only" for="authUser">账号</label>
+      <input id="authUser" class="login-input" type="text" placeholder="账号" autocomplete="username" onkeydown="if(event.key==='Enter')submitLogin()">
+      <label class="sr-only" for="authPass">密码</label>
+      <input id="authPass" class="login-input" type="password" placeholder="密码" autocomplete="current-password" onkeydown="if(event.key==='Enter')submitLogin()">
+      <button class="btn-primary login-submit" id="loginBtn" onclick="submitLogin()">登录</button>
+      <div id="authErr" class="login-error"></div>
+    </div>
+  </div>
+
+  <!-- 强制 Cookie 设置门：未设置/无效 Cookie 时阻止使用整站 -->
+  <div class="cookie-gate hidden" id="cookieGate" role="dialog" aria-modal="true" aria-labelledby="cookieGateTitle">
+    <div class="cookie-gate-card">
+      <div class="cookie-gate-kicker">抖音下载器</div>
+      <h2 id="cookieGateTitle">需要先设置抖音 Cookie</h2>
+      <div class="cookie-gate-desc" id="cookieGateDesc">DYD 所有功能都需要抖音 Cookie。请复制浏览器中的完整 Cookie 粘贴到下方，保存并验证后即可使用。</div>
+      <textarea id="gateCookieInput" class="cookie-gate-input" rows="5" placeholder="粘贴抖音 Cookie（整段 Cookie 头，不要带换行）" autocomplete="off" spellcheck="false"></textarea>
+      <div class="cookie-gate-help">获取方法：浏览器登录抖音网页版 → F12 → Network（网络）→ 筛选 <code>cookie-name:odin_tt</code> → 点开任意作品评论区 → 复制请求头中的完整 Cookie。</div>
+      <div class="cookie-gate-status" id="cookieGateStatus">正在读取 Cookie 状态…</div>
+      <div class="cookie-gate-actions">
+        <button class="btn-primary" id="cookieGateSaveBtn" onclick="gateSaveAndVerify()">保存并验证</button>
+        <button class="btn-secondary" id="cookieGateRetryBtn" onclick="retryCookieGateVerify()">重新验证</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 图片全屏预览：点动态卡封面/图片进入，左右箭头或滑动切换，点任意处退出 -->
+  <div class="img-preview-overlay" id="imgPreview" onclick="onImagePreviewBackdropClick()">
+    <button type="button" class="img-preview-nav prev" id="imgPreviewPrev" onclick="event.stopPropagation(); imagePreviewStep(-1)" aria-label="上一张">‹</button>
+    <img id="imgPreviewImg" src="" alt="" decoding="async" draggable="false">
+    <button type="button" class="img-preview-nav next" id="imgPreviewNext" onclick="event.stopPropagation(); imagePreviewStep(1)" aria-label="下一张">›</button>
+    <span class="img-preview-count" id="imgPreviewCount"></span>
+  </div>
+
+  <div id="dlToast" class="dl-toast"></div>
+
+  <script src="/static/app-common.js?v=0.5.24"></script>
+  <script src="/static/app.js?v=0.5.24"></script>
+  <script src="/static/app-search.js?v=0.5.24"></script>
+  <script src="/static/app-user.js?v=0.5.24"></script>
+  <script src="/static/app-download.js?v=0.5.24"></script>
+  <script src="/static/app-history.js?v=0.5.24"></script>
+  <script src="/static/app-settings.js?v=0.5.24"></script>
+  <script src="/static/app-sync.js?v=0.5.24"></script>
+  <script src="/static/app-auto.js?v=0.5.24"></script>
+  <script src="/static/app-live.js?v=0.5.24"></script>
+  <script src="/static/app-self.js?v=0.5.24"></script>
+  <script src="/static/app-preview.js?v=0.5.24"></script>
+  <script src="/static/app-init.js?v=0.5.24"></script>
+</body>
+</html>

@@ -1,0 +1,932 @@
+# -*- coding: utf-8 -*-
+"""下载任务管理与媒体下载（流式 .part、取消、重试、图文并图）。"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import threading
+import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+
+from curl_cffi import requests as cffi_requests
+
+from . import account, db, author_dir as author_dir_mod
+from .client import UA, resolve_text
+from .util import render_template, safe_join, sanitize_filename
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA_DIR = os.path.abspath(os.environ.get("DY_DATA_DIR") or os.path.join(BASE_DIR, "data"))
+DOWNLOAD_DIR = os.path.abspath(os.environ.get("DY_DOWNLOAD_DIR") or os.path.join(BASE_DIR, "downloads"))
+MIN_FREE_BYTES = 200 * 1024 * 1024
+MAX_CONCURRENT_CAP = 8
+
+
+class DownloadCancelled(Exception):
+    pass
+
+
+class ExpiredMediaError(Exception):
+    pass
+
+
+def validate_download_dir(value):
+    raw = str(value or "").strip()
+    if not raw:
+        return True, ""
+    if "\x00" in raw:
+        return False, "下载目录包含非法字符"
+    if os.environ.get("DY_ALLOW_ANY_DOWNLOAD_DIR") == "1":
+        p = os.path.abspath(os.path.expanduser(raw))
+        return True, p
+    expanded = os.path.expanduser(raw)
+    if not os.path.isabs(expanded):
+        return False, "下载目录必须是绝对路径"
+    real = os.path.realpath(expanded)
+    roots = [os.path.realpath(DOWNLOAD_DIR), os.path.realpath(BASE_DIR)]
+    env_dir = os.environ.get("DY_DOWNLOAD_DIR")
+    if env_dir:
+        roots.append(os.path.realpath(env_dir))
+    for root in roots:
+        if real == root or real.startswith(root + os.sep):
+            try:
+                os.makedirs(real, exist_ok=True)
+            except OSError as e:
+                return False, "无法创建下载目录：%s" % str(e)[:80]
+            return True, os.path.abspath(expanded)
+    return False, "下载目录必须在程序目录或默认 downloads 目录内"
+
+
+def get_download_base(cfg=None):
+    cfg = cfg if cfg is not None else db.get_config()
+    d = str(cfg.get("download_dir") or "").strip()
+    if d:
+        return os.path.abspath(os.path.expanduser(d))
+    return DOWNLOAD_DIR
+
+
+def _ext_from_ct(ct, url="", default=""):
+    ct = str(ct or "").split(";")[0].strip().lower()
+    table = {
+        "image/webp": ".webp", "image/jpeg": ".jpg", "image/jpg": ".jpg",
+        "image/png": ".png", "image/gif": ".gif", "video/mp4": ".mp4",
+        "video/x-flv": ".flv", "video/quicktime": ".mov",
+    }
+    if ct in table:
+        return table[ct]
+    path = str(url or "").split("?", 1)[0].lower()
+    for suf in (".mp4", ".webp", ".jpg", ".jpeg", ".png", ".gif", ".mov", ".flv"):
+        if path.endswith(suf):
+            return ".jpg" if suf == ".jpeg" else suf
+    return default
+
+
+def _download_file(session, url, dest_tmp, cancel_ev, on_bytes=None, timeout=30, speed_limit=0):
+    if cancel_ev is not None and cancel_ev.is_set():
+        raise DownloadCancelled()
+    if not url:
+        raise RuntimeError("下载地址为空")
+    resp = None
+    try:
+        resp = session.get(url, stream=True, timeout=timeout, headers={
+            "Referer": "https://www.douyin.com/",
+        })
+        status = int(resp.status_code or 0)
+        if status in (403, 404, 410):
+            raise ExpiredMediaError("媒体地址失效（HTTP %s）" % status)
+        if status not in (200, 206):
+            raise RuntimeError("媒体下载失败（HTTP %s）" % status)
+        ct = resp.headers.get("content-type", "") or ""
+        ctl = ct.split(";")[0].strip().lower()
+        if ctl.startswith("text/") or "json" in ctl:
+            raise ExpiredMediaError("媒体地址返回非媒体内容（%s）" % ctl)
+        try:
+            total = int(resp.headers.get("content-length") or 0)
+        except Exception:
+            total = 0
+        done = 0
+        speed_bps = max(0, int(speed_limit or 0)) * 1024
+        started = time.monotonic()
+        os.makedirs(os.path.dirname(dest_tmp) or ".", exist_ok=True)
+        with open(dest_tmp, "wb") as f:
+            for chunk in resp.iter_content(chunk_size=64 * 1024):
+                if cancel_ev is not None and cancel_ev.is_set():
+                    raise DownloadCancelled()
+                if not chunk:
+                    continue
+                f.write(chunk)
+                done += len(chunk)
+                if speed_bps > 0:
+                    target = done / speed_bps
+                    delay = target - (time.monotonic() - started)
+                    if delay > 0:
+                        if cancel_ev is not None:
+                            if cancel_ev.wait(delay):
+                                raise DownloadCancelled()
+                        else:
+                            time.sleep(delay)
+                if on_bytes:
+                    try:
+                        on_bytes(done, total)
+                    except Exception:
+                        pass
+        if done <= 0:
+            raise RuntimeError("下载内容为空")
+        return {"content_type": ctl, "size": done, "total": total}
+    finally:
+        if resp is not None:
+            try:
+                resp.close()
+            except Exception:
+                pass
+        if cancel_ev is not None and cancel_ev.is_set() and os.path.isfile(dest_tmp):
+            try:
+                os.remove(dest_tmp)
+            except OSError:
+                pass
+
+
+MIN_MULTITHREAD_BYTES = 256 * 1024
+
+
+def _content_range_total(value):
+    # Content-Range: bytes 0-0/854614
+    try:
+        text = str(value or "")
+        if "/" not in text:
+            return 0
+        total = text.rsplit("/", 1)[1].strip()
+        if total == "*":
+            return 0
+        n = int(total)
+        return n if n > 0 else 0
+    except Exception:
+        return 0
+
+
+def _media_content_type_ok(ctl, kind):
+    ctl = str(ctl or "").strip().lower()
+    if not ctl or ctl == "application/octet-stream":
+        return True
+    if kind == "video":
+        return ctl.startswith("video/")
+    return ctl.startswith("image/")
+
+
+def _download_video_ranges(session_factory, url, dest_tmp, total, threads, cancel_ev,
+                           on_bytes=None, timeout=30):
+    """按 HTTP Range 分片并发下载并合并；失败时清理分片。"""
+    threads = max(1, min(int(threads or 1), 8))
+    chunk = max(1, (int(total) + threads - 1) // threads)
+    ranges = []
+    start = 0
+    idx = 0
+    while start < int(total):
+        end = min(int(total) - 1, start + chunk - 1)
+        ranges.append((start, end, idx))
+        start = end + 1
+        idx += 1
+    part_paths = [dest_tmp + ".part%d" % i for i in range(len(ranges))]
+    abort = threading.Event()
+    done_lock = threading.Lock()
+    done = [0]
+    real_errors = []
+
+    def _worker(start_pos, end_pos, part_idx):
+        path = part_paths[part_idx]
+        sess = session_factory()
+        resp = None
+        try:
+            resp = sess.get(url, stream=True, timeout=timeout, headers={
+                "Referer": "https://www.douyin.com/",
+                "Range": "bytes=%d-%d" % (start_pos, end_pos),
+            })
+            status = int(resp.status_code or 0)
+            if status in (403, 404, 410):
+                raise ExpiredMediaError("媒体地址失效（HTTP %s）" % status)
+            if status != 206:
+                raise RuntimeError("Range 下载失败（HTTP %s）" % status)
+            cr = str(resp.headers.get("content-range") or "")
+            try:
+                _rng = cr.split(" ", 1)[1].split("/", 1)[0]
+                _a, _b = _rng.split("-", 1)
+                if int(_a) != start_pos or int(_b) != end_pos:
+                    raise RuntimeError("Range 响应范围不匹配：%s" % cr)
+            except RuntimeError:
+                raise
+            except Exception:
+                raise RuntimeError("Range 响应缺少有效的 Content-Range")
+            ctl = str(resp.headers.get("content-type", "") or "").split(";")[0].strip().lower()
+            if not _media_content_type_ok(ctl, "video"):
+                raise ExpiredMediaError("媒体地址返回非视频内容（%s）" % ctl)
+            expect_len = end_pos - start_pos + 1
+            wrote = 0
+            with open(path, "wb") as f:
+                for piece in resp.iter_content(chunk_size=64 * 1024):
+                    if cancel_ev is not None and cancel_ev.is_set():
+                        raise DownloadCancelled()
+                    if abort.is_set():
+                        return
+                    if not piece:
+                        continue
+                    f.write(piece)
+                    wrote += len(piece)
+                    with done_lock:
+                        done[0] += len(piece)
+                        cur = done[0]
+                    if on_bytes:
+                        try:
+                            on_bytes(cur, total)
+                        except Exception:
+                            pass
+            if wrote != expect_len:
+                raise RuntimeError("Range 分片长度不匹配（%d/%d）" % (wrote, expect_len))
+        except Exception as e:
+            real_errors.append(e)
+            abort.set()
+        finally:
+            if resp is not None:
+                try:
+                    resp.close()
+                except Exception:
+                    pass
+            try:
+                sess.close()
+            except Exception:
+                pass
+
+    try:
+        with ThreadPoolExecutor(max_workers=len(ranges)) as pool:
+            futs = [pool.submit(_worker, a, b, i) for (a, b, i) in ranges]
+            for f in futs:
+                try:
+                    f.result()
+                except Exception as e:
+                    real_errors.append(e)
+        if cancel_ev is not None and cancel_ev.is_set():
+            raise DownloadCancelled()
+        if abort.is_set() or real_errors:
+            for e in real_errors:
+                if isinstance(e, ExpiredMediaError):
+                    raise e
+            raise (real_errors[0] if real_errors else RuntimeError("Range 分片下载失败"))
+        with open(dest_tmp, "wb") as out:
+            for path in part_paths:
+                with open(path, "rb") as f:
+                    shutil.copyfileobj(f, out, length=1024 * 1024)
+        if os.path.getsize(dest_tmp) != int(total):
+            raise RuntimeError("分片合并后文件大小不匹配")
+        return {"content_type": "video/*", "size": int(total), "total": int(total)}
+    finally:
+        for path in part_paths:
+            try:
+                if os.path.isfile(path):
+                    os.remove(path)
+            except OSError:
+                pass
+
+
+def _download_video(session, url, dest_tmp, cancel_ev, threads=1, on_bytes=None,
+                    timeout=30, speed_limit=0, session_factory=None):
+    """视频下载：线程数>1 且限速=0 时尝试 Range 分片并发，否则单流下载。"""
+    try:
+        threads = max(1, min(8, int(threads or 1)))
+    except Exception:
+        threads = 1
+    try:
+        speed_limit = max(0, int(speed_limit or 0))
+    except Exception:
+        speed_limit = 0
+    if threads <= 1 or speed_limit > 0 or session_factory is None:
+        return _download_file(session, url, dest_tmp, cancel_ev, on_bytes=on_bytes,
+                              timeout=timeout, speed_limit=speed_limit)
+    # 先探测 Range 是否可用；不可用时回退单流。
+    resp = None
+    try:
+        resp = session.get(url, stream=True, timeout=timeout, headers={
+            "Referer": "https://www.douyin.com/",
+            "Range": "bytes=0-0",
+        })
+        status = int(resp.status_code or 0)
+        if status in (403, 404, 410):
+            raise ExpiredMediaError("媒体地址失效（HTTP %s）" % status)
+        if status == 206:
+            total = _content_range_total(resp.headers.get("content-range"))
+            ctl = str(resp.headers.get("content-type", "") or "").split(";")[0].strip().lower()
+            if not _media_content_type_ok(ctl, "video"):
+                raise ExpiredMediaError("媒体地址返回非视频内容（%s）" % ctl)
+            if total >= MIN_MULTITHREAD_BYTES:
+                resp.close()
+                resp = None
+                try:
+                    return _download_video_ranges(session_factory, url, dest_tmp, total, threads,
+                                                  cancel_ev, on_bytes=on_bytes, timeout=timeout)
+                except (DownloadCancelled, ExpiredMediaError):
+                    raise
+                except Exception:
+                    # 分片失败时回退单流；若单流仍失败由外层决定是否换下一个 URL
+                    return _download_file(session, url, dest_tmp, cancel_ev,
+                                          on_bytes=on_bytes, timeout=timeout,
+                                          speed_limit=speed_limit)
+        elif status not in (200, 206):
+            raise RuntimeError("媒体下载失败（HTTP %s）" % status)
+    except ExpiredMediaError:
+        raise
+    except Exception:
+        # 探测阶段网络异常：交给单流下载再试一次
+        pass
+    finally:
+        if resp is not None:
+            try:
+                resp.close()
+            except Exception:
+                pass
+    return _download_file(session, url, dest_tmp, cancel_ev, on_bytes=on_bytes,
+                          timeout=timeout, speed_limit=0)
+
+
+DEFAULT_FOLDER_TEMPLATE = "{author_dir}/{type}/{date}-{title}"
+DEFAULT_FILE_TEMPLATE = "{title}-{author}-{id}"
+MAX_FILE_BASE_CHARS = 80
+_TITLE_MARKER = "__DY_TITLE_MARKER__"
+
+
+def build_file_base(template, variables):
+    """渲染文件名主体；超过长度上限时只压缩 title，保留作者/ID/日期。"""
+    tpl = str(template or "").strip() or DEFAULT_FILE_TEMPLATE
+    full = render_template(tpl, variables, default=DEFAULT_FILE_TEMPLATE, segment_max=4096).replace("/", "_")
+    if len(full) <= MAX_FILE_BASE_CHARS:
+        return full
+    title = str(variables.get("title") or "无标题")
+    probe_vars = dict(variables)
+    probe_vars["title"] = _TITLE_MARKER
+    probe = render_template(tpl, probe_vars, default=DEFAULT_FILE_TEMPLATE, segment_max=4096).replace("/", "_")
+    count = probe.count(_TITLE_MARKER)
+    if not count:
+        return full
+    overhead = len(probe) - len(_TITLE_MARKER) * count
+    avail = max(1, (MAX_FILE_BASE_CHARS - overhead) // count)
+    short = sanitize_filename(title, avail)
+    out_vars = dict(variables)
+    out_vars["title"] = short
+    return render_template(tpl, out_vars, default=DEFAULT_FILE_TEMPLATE, segment_max=4096).replace("/", "_")
+# 收藏夹/喜欢来源：去掉模板里的作者层，放到固定来源目录下
+_SOURCE_FOLDER_PREFIX = {
+    "likes": "收藏夹/我的喜欢",
+    "favorites": "收藏夹/我的收藏",
+}
+
+
+def normalize_source(source):
+    s = str(source or "").strip().lower()
+    if s in ("like", "likes", "喜欢", "点赞"):
+        return "likes"
+    if s in ("favorite", "favorites", "fav", "收藏", "我的收藏"):
+        return "favorites"
+    return ""
+
+
+def strip_author_folder_layer(template):
+    """来源目录模式：去掉模板中的作者层（含 {author} 的路径段）。"""
+    parts = [p.strip() for p in str(template or "").split("/") if p.strip()]
+    kept = [p for p in parts if "{author}" not in p and "{author_dir}" not in p]
+    return "/".join(kept) or "{type}/{date}-{title}"
+
+
+def render_folder_template(folder_template, variables, source=""):
+    tpl = str(folder_template or "").strip() or DEFAULT_FOLDER_TEMPLATE
+    src = normalize_source(source)
+    prefix = _SOURCE_FOLDER_PREFIX.get(src)
+    if prefix:
+        tpl = (prefix + "/" + strip_author_folder_layer(tpl)).strip("/")
+    return render_template(tpl, variables, default=DEFAULT_FOLDER_TEMPLATE)
+
+
+class DownloadManager:
+    def __init__(self, log_fn=None):
+        self._log = log_fn or (lambda level, msg: None)
+        self._lock = threading.RLock()
+        self._tasks = {}
+        self._cancel_events = {}
+        self._version_seq = int(time.time() * 1000)
+        self._executor = ThreadPoolExecutor(max_workers=MAX_CONCURRENT_CAP + 2,
+                                            thread_name_prefix="dydl")
+        self._gate_cv = threading.Condition()
+        self._running = 0
+
+    # ---------------------------- 任务表 ----------------------------
+    def _set(self, task_id, **kw):
+        with self._lock:
+            t = self._tasks.get(task_id)
+            if t is not None:
+                t.update(kw)
+                self._version_seq += 1
+                t["_v"] = self._version_seq
+
+    def _get(self, task_id):
+        with self._lock:
+            t = self._tasks.get(task_id)
+            return dict(t) if t else None
+
+    def find_active(self, aweme_id):
+        aid = str(aweme_id or "")
+        if not aid:
+            return None
+        with self._lock:
+            for t in self._tasks.values():
+                if t.get("aweme_id") == aid and t.get("status") in ("queued", "downloading"):
+                    return dict(t)
+        return None
+
+    def submit(self, source_url, item=None, restored=False, task_id=None, source=""):
+        task_id = str(task_id or uuid.uuid4().hex[:12])
+        now = time.time()
+        item = item or {}
+        src = normalize_source(source or item.get("_source") or "")
+        task = {
+            "task_id": task_id,
+            "source_url": str(source_url or ""),
+            "aweme_id": str(item.get("aweme_id") or ""),
+            "kind": str(item.get("kind") or ""),
+            "title": str(item.get("title") or "解析中…"),
+            "author": str(item.get("author") or ""),
+            "cover": str(item.get("cover") or ""),
+            "status": "queued",
+            "progress": 0,
+            "message": "排队中",
+            "error_code": "",
+            "files": [],
+            "created_at": now,
+            "finished_at": 0,
+            "restored": bool(restored),
+            "source": src,
+            "_item": item or None,
+        }
+        with self._lock:
+            self._tasks[task_id] = task
+            self._version_seq += 1
+            task["_v"] = self._version_seq
+            self._cancel_events[task_id] = threading.Event()
+        db.queue_add(task_id, task["source_url"], {"source": src} if src else None)
+        self._executor.submit(self._run, task_id)
+        return self.public_task(task_id)
+
+    def public_task(self, task_id):
+        t = self._get(task_id)
+        if not t:
+            return None
+        return {
+            "task_id": t["task_id"],
+            "aweme_id": t.get("aweme_id") or "",
+            "kind": t.get("kind") or "",
+            "title": t.get("title") or "",
+            "author": t.get("author") or "",
+            "cover": t.get("cover") or "",
+            "status": t["status"],
+            "progress": int(t.get("progress") or 0),
+            "message": t.get("message") or "",
+            "error_code": t.get("error_code") or "",
+            "files": list(t.get("files") or []),
+            "created_at": t.get("created_at") or 0,
+            "finished_at": t.get("finished_at") or 0,
+            "_v": int(t.get("_v") or 0),
+        }
+
+    def status(self, since=None):
+        with self._lock:
+            versions = {tid: int(t.get("_v") or 0) for tid, t in self._tasks.items()}
+            if isinstance(since, dict):
+                changed = {}
+                removed = []
+                for tid, t in self._tasks.items():
+                    v = int(t.get("_v") or 0)
+                    try:
+                        prev = int(since.get(tid, -1))
+                    except (TypeError, ValueError):
+                        prev = -1
+                    if prev < 0 or v > prev:
+                        item = self.public_task(tid)
+                        if item:
+                            changed[tid] = item
+                removed = [str(tid) for tid in since.keys() if tid not in self._tasks]
+                active = sum(1 for t in self._tasks.values()
+                             if t.get("status") in ("queued", "downloading"))
+                return {
+                    "changed": changed,
+                    "removed": removed,
+                    "versions": versions,
+                    "active": active,
+                    "running": self._running,
+                    "total": len(self._tasks),
+                }
+            rows = [self.public_task(tid) for tid in self._tasks]
+            rows = [r for r in rows if r]
+            active = sum(1 for r in rows if r["status"] in ("queued", "downloading"))
+        rows.sort(key=lambda r: r.get("created_at") or 0, reverse=True)
+        return {
+            "tasks": rows[:80],
+            "active": active,
+            "running": self._running,
+            "total": len(rows),
+            "versions": versions,
+        }
+
+    def cancel(self, task_id):
+        with self._lock:
+            t = self._tasks.get(task_id)
+            if not t or t.get("status") not in ("queued", "downloading"):
+                return False
+            ev = self._cancel_events.get(task_id)
+            if ev:
+                ev.set()
+            if t.get("status") == "queued":
+                t["status"] = "cancelled"
+                t["message"] = "已取消"
+                t["finished_at"] = time.time()
+            else:
+                t["message"] = "正在取消…"
+        db.queue_remove(task_id)
+        return True
+
+    def clear_finished(self):
+        removed = 0
+        with self._lock:
+            for tid in list(self._tasks):
+                if self._tasks[tid].get("status") in ("done", "error", "cancelled"):
+                    self._tasks.pop(tid, None)
+                    self._cancel_events.pop(tid, None)
+                    removed += 1
+        return removed
+
+    def retry(self, task_id):
+        t = self._get(task_id)
+        if not t or not t.get("source_url"):
+            return None
+        if t.get("status") in ("queued", "downloading"):
+            return self.public_task(task_id)
+        return self.submit(t["source_url"], None, restored=True,
+                            source=t.get("source") or "")
+
+    def restore_pending(self):
+        rows = db.queue_load()
+        if not rows:
+            return 0
+        for r in rows:
+            try:
+                payload = r.get("item") if isinstance(r.get("item"), dict) else {}
+                self.submit(r.get("source_url") or "", None, restored=True,
+                            task_id=r["task_id"], source=payload.get("source") or "")
+            except Exception as e:
+                self._log("warn", "恢复任务 %s 失败：%s" % (r.get("task_id"), e))
+        return len(rows)
+
+    # ---------------------------- 执行 ----------------------------
+    def _acquire_slot(self, task_id):
+        ev = self._cancel_events.get(task_id)
+        while True:
+            if ev is not None and ev.is_set():
+                raise DownloadCancelled()
+            try:
+                maxc = max(1, min(MAX_CONCURRENT_CAP, int(db.get_config().get("max_concurrent") or 2)))
+            except Exception:
+                maxc = 2
+            with self._gate_cv:
+                if self._running < maxc:
+                    self._running += 1
+                    return
+                self._gate_cv.wait(0.5)
+
+    def _release_slot(self):
+        with self._gate_cv:
+            self._running = max(0, self._running - 1)
+            self._gate_cv.notify_all()
+
+    def _run(self, task_id):
+        ev = self._cancel_events.get(task_id) or threading.Event()
+        acquired = False
+        try:
+            if ev.is_set():
+                raise DownloadCancelled()
+            self._acquire_slot(task_id)
+            acquired = True
+            if ev.is_set():
+                raise DownloadCancelled()
+            task = self._get(task_id) or {}
+            self._set(task_id, status="downloading", progress=2, message="解析作品…")
+            cfg = db.get_config()
+            source_url = task.get("source_url") or ""
+            source_kind = task.get("source") or ""
+            item = None
+            if not task.get("restored"):
+                item = task.get("_item")
+            if not item:
+                self._set(task_id, message="重新解析作品…", progress=3)
+                items, errors = resolve_text(source_url, cfg, max_links=1)
+                if not items:
+                    raise RuntimeError(errors[0] if errors else "作品解析失败")
+                item = items[0]
+            self._set(task_id, aweme_id=item.get("aweme_id") or task.get("aweme_id") or "",
+                      kind=item.get("kind") or "", title=item.get("title") or "",
+                      author=item.get("author") or "", cover=item.get("cover") or "")
+            try:
+                files = self._download_item(task_id, item, cfg, ev, source=source_kind)
+            except ExpiredMediaError:
+                # 媒体直链过期：重新解析一次再试
+                self._set(task_id, message="媒体链接过期，重新解析…", progress=5)
+                items2, errors2 = resolve_text(source_url, cfg, max_links=1)
+                if not items2:
+                    raise RuntimeError("媒体链接过期，重新解析失败：%s" % (errors2[0] if errors2 else ""))
+                item2 = items2[0]
+                self._set(task_id, aweme_id=item2.get("aweme_id") or "",
+                          kind=item2.get("kind") or "", title=item2.get("title") or "",
+                          author=item2.get("author") or "", cover=item2.get("cover") or "")
+                files = self._download_item(task_id, item2, cfg, ev, source=source_kind)
+                item = item2
+            if ev.is_set():
+                for _p in files:
+                    try:
+                        if os.path.isfile(_p):
+                            os.remove(_p)
+                    except OSError:
+                        pass
+                raise DownloadCancelled()
+            db.history_add(item, files)
+            n = len(files)
+            if item.get("kind") == "image":
+                msg = "下载完成（图文 %d 张）" % len(item.get("images") or [])
+            else:
+                msg = "下载完成（视频）"
+            self._set(task_id, status="done", progress=100, message=msg,
+                      files=files, finished_at=time.time())
+            self._log("info", "任务 %s 完成：%s" % (task_id, item.get("title") or ""))
+        except DownloadCancelled:
+            self._set(task_id, status="cancelled", message="已取消", finished_at=time.time())
+            self._log("info", "任务 %s 已取消" % task_id)
+        except Exception as e:
+            msg = str(e) or "下载失败"
+            self._set(task_id, status="error", message=msg[:300],
+                      error_code=getattr(e, "code", "") or "", finished_at=time.time())
+            self._log("error", "任务 %s 失败：%s" % (task_id, msg[:200]))
+        finally:
+            if acquired:
+                self._release_slot()
+            db.queue_remove(task_id)
+
+    def _resolve_author_uid(self, item):
+        """作者数字 UID：优先作品字段，其次历史记录，最后查作者资料；失败回退未知UID。"""
+        uid = str(item.get("author_uid") or "").strip()
+        if uid:
+            return uid
+        sec = str(item.get("sec_uid") or "").strip()
+        author = str(item.get("author") or "").strip()
+        try:
+            found = db.author_uid_lookup(sec_uid=sec, author=author)
+            if found:
+                return found
+        except Exception:
+            pass
+        if sec:
+            try:
+                from . import webclient
+                prof = webclient.fetch_user_profile(sec)
+                u = str((prof or {}).get("uid") or "").strip()
+                if u:
+                    return u
+            except Exception:
+                pass
+        return "未知UID"
+
+    def _download_item(self, task_id, item, cfg, ev, source=""):
+        base = get_download_base(cfg)
+        try:
+            base = os.path.join(base, account.get_account_name(cfg))
+        except Exception:
+            base = os.path.join(base, "default")
+        max_duration = max(0, int(cfg.get("max_duration") or 0))
+        duration_sec = float(item.get("duration_sec") or 0)
+        if max_duration > 0 and duration_sec > max_duration * 60:
+            raise RuntimeError("作品时长超过下载设置上限（%d 分钟）" % max_duration)
+        speed_limit = max(0, int(cfg.get("speed_limit") or 0))
+        try:
+            download_threads = max(1, min(8, int(cfg.get("download_threads") or 2)))
+        except Exception:
+            download_threads = 2
+        os.makedirs(base, exist_ok=True)
+        try:
+            free = shutil.disk_usage(base).free
+        except OSError:
+            free = 0
+        if free and free < MIN_FREE_BYTES:
+            raise RuntimeError("磁盘空间不足（剩余 %.0f MB）" % (free / 1024 / 1024))
+        uid = self._resolve_author_uid(item)
+        if uid and uid != "未知UID" and not str(item.get("author_uid") or "").strip():
+            try:
+                item["author_uid"] = uid
+            except Exception:
+                pass
+        # 稳定作者目录：UID<uid>_<首次昵称>，昵称变化不影响目录。
+        author_info = author_dir_mod.resolve_author(
+            uid if uid and uid != "未知UID" else "",
+            nickname=item.get("author") or "",
+            sec_uid=item.get("sec_uid") or "",
+            unique_id=item.get("author_unique_id") or "",
+        )
+        display_author = author_info.get("first_nickname") or item.get("author") or "未知作者"
+        try:
+            item["author"] = display_author
+        except Exception:
+            pass
+        vars_ = {
+            "author": display_author,
+            "author_dir": author_info.get("author_dir") or author_dir_mod.fallback_author_dir(display_author),
+            "title": item.get("title") or "无标题",
+            "date": time.strftime("%Y-%m-%d", time.localtime(int(item.get("publish_time") or 0))),
+            "id": item.get("aweme_id") or "",
+            "type": "图文" if item.get("kind") == "image" else "视频",
+            "uid": uid or "未知UID",
+        }
+        folder_rel = render_folder_template(cfg.get("folder_template"), vars_, source=source)
+        file_base = build_file_base(cfg.get("file_template") or DEFAULT_FILE_TEMPLATE, vars_)
+        if not file_base:
+            file_base = str(item.get("aweme_id") or "video")
+        final_dir = safe_join(base, folder_rel)
+        if not final_dir:
+            raise RuntimeError("保存目录越界，请检查命名模板")
+        stage = os.path.join(DATA_DIR, ".cache", "tasks", task_id)
+        if os.path.isdir(stage):
+            shutil.rmtree(stage, ignore_errors=True)
+        os.makedirs(stage, exist_ok=True)
+        _dl_headers = {"User-Agent": UA}
+        if str(cfg.get("douyin_cookie") or "").strip():
+            _dl_headers["Cookie"] = str(cfg.get("douyin_cookie") or "").strip()
+        session = cffi_requests.Session(
+            impersonate="chrome", verify=True,
+            headers=_dl_headers,
+        )
+        proxy = str(cfg.get("proxy") or "").strip()
+        if proxy:
+            session.proxies = {"http": proxy, "https": proxy}
+
+        def _new_session():
+            sess = cffi_requests.Session(impersonate="chrome", verify=True, headers=_dl_headers)
+            if proxy:
+                sess.proxies = {"http": proxy, "https": proxy}
+            return sess
+        try:
+            plans = []  # (stage_name, final_name)
+            desc = str(item.get("desc") or "").strip()
+            if desc:
+                text_name = "文案.txt"
+                with open(os.path.join(stage, text_name), "w", encoding="utf-8") as f:
+                    f.write(desc)
+                plans.append((text_name, file_base + "_文案.txt"))
+
+            if item.get("kind") == "image":
+                imgs = item.get("images") or []
+                if not imgs:
+                    raise RuntimeError("该图文作品没有图片")
+                total = len(imgs)
+                done_n = 0
+                done_lock = threading.Lock()
+                results = [None] * total
+
+                def _one(idx, img):
+                    url = img.get("url") if isinstance(img, dict) else str(img)
+                    if not url:
+                        raise RuntimeError("第 %d 张图片地址为空" % (idx + 1))
+                    tmp = os.path.join(stage, "img_%03d.part" % idx)
+                    _img_headers = {"User-Agent": UA}
+                    if str(cfg.get("douyin_cookie") or "").strip():
+                        _img_headers["Cookie"] = str(cfg.get("douyin_cookie") or "").strip()
+                    sess = cffi_requests.Session(
+                        impersonate="chrome", verify=True,
+                        headers=_img_headers)
+                    if proxy:
+                        sess.proxies = {"http": proxy, "https": proxy}
+                    try:
+                        if ev.is_set():
+                            raise DownloadCancelled()
+                        res = _download_file(sess, url, tmp, ev, speed_limit=speed_limit)
+                        ct = res.get("content_type") or ""
+                        if ct and not ct.lower().startswith("image/"):
+                            # 有的 CDN 回 application/octet-stream，按 URL 兜底
+                            if ct and ct.lower() not in ("application/octet-stream",):
+                                raise RuntimeError("第 %d 张图片返回非图片内容（%s）" % (idx + 1, ct))
+                        ext = _ext_from_ct(ct, url, ".jpg")
+                        final_stage_name = "img_%03d%s" % (idx, ext)
+                        os.replace(tmp, os.path.join(stage, final_stage_name))
+                        return idx, final_stage_name, ext
+                    finally:
+                        sess.close()
+
+                _img_workers = 1 if speed_limit > 0 else min(3, total)
+                with ThreadPoolExecutor(max_workers=_img_workers) as pool:
+                    futs = [pool.submit(_one, i, im) for i, im in enumerate(imgs)]
+                    for fut in futs:
+                        idx, sname, ext = fut.result()
+                        if ev.is_set():
+                            raise DownloadCancelled()
+                        with done_lock:
+                            done_n += 1
+                            pct = 5 + int(85 * done_n / total)
+                            self._set(task_id, progress=pct,
+                                      message="下载图片 %d/%d" % (done_n, total))
+                        results[idx] = (sname, ext)
+                for i, (sname, ext) in enumerate(results):
+                    if total > 1:
+                        fname = "%s_%02d%s" % (file_base, i + 1, ext)
+                    else:
+                        fname = "%s%s" % (file_base, ext)
+                    plans.append((sname, fname))
+            else:
+                urls = item.get("video_urls") or []
+                if not urls:
+                    raise RuntimeError("该视频没有可用下载地址")
+                last_err = None
+                video_sname = None
+                for url in urls[:4]:
+                    tmp = os.path.join(stage, "video.part")
+                    def _prog(done, total, _tid=task_id):
+                        if total > 0:
+                            pct = 5 + int(80 * min(1.0, done / total))
+                            self._set(_tid, progress=pct, message="下载视频中 %d%%" % pct)
+                    try:
+                        res = _download_video(session, url, tmp, ev, threads=download_threads,
+                                              on_bytes=_prog, speed_limit=speed_limit,
+                                              session_factory=_new_session)
+                        ct = (res.get("content_type") or "").lower()
+                        if ct and not (ct.startswith("video/") or ct == "application/octet-stream"):
+                            raise RuntimeError("视频地址返回非视频内容（%s）" % ct)
+                        ext = _ext_from_ct(ct, url, ".mp4")
+                        if ext not in (".mp4", ".mov", ".flv"):
+                            ext = ".mp4"
+                        video_sname = "video" + ext
+                        os.replace(tmp, os.path.join(stage, video_sname))
+                        last_err = None
+                        break
+                    except DownloadCancelled:
+                        raise
+                    except ExpiredMediaError:
+                        last_err = ExpiredMediaError("视频地址失效")
+                        continue
+                    except Exception as e:
+                        if not isinstance(last_err, ExpiredMediaError):
+                            last_err = e
+                        continue
+                if video_sname is None:
+                    if isinstance(last_err, ExpiredMediaError):
+                        raise last_err
+                    raise RuntimeError(str(last_err or "视频下载失败"))
+                _vext = os.path.splitext(video_sname)[1] or ".mp4"
+                plans.append((video_sname, file_base + _vext))
+                # 封面（可选，失败不阻塞）
+                if item.get("cover"):
+                    try:
+                        ctmp = os.path.join(stage, "cover.part")
+                        cres = _download_file(session, item["cover"], ctmp, ev, timeout=6, speed_limit=speed_limit)
+                        cext = _ext_from_ct(cres.get("content_type"), item["cover"], ".jpg")
+                        csname = "cover" + cext
+                        os.replace(ctmp, os.path.join(stage, csname))
+                        plans.append((csname, file_base + "_封面" + cext))
+                    except DownloadCancelled:
+                        raise
+                    except Exception:
+                        pass
+                self._set(task_id, progress=92, message="正在保存…")
+
+            files = []
+            try:
+                if ev.is_set():
+                    raise DownloadCancelled()
+                os.makedirs(final_dir, exist_ok=True)
+                for sname, fname in plans:
+                    if ev.is_set():
+                        raise DownloadCancelled()
+                    src = os.path.join(stage, sname)
+                    if not os.path.isfile(src):
+                        continue
+                    dest = safe_join(final_dir, fname)
+                    if not dest:
+                        raise RuntimeError("文件名越界")
+                    os.replace(src, dest)
+                    files.append(dest)
+                if ev.is_set():
+                    raise DownloadCancelled()
+                if not files:
+                    raise RuntimeError("没有生成任何文件")
+                return files
+            except Exception:
+                for _p in files:
+                    try:
+                        if os.path.isfile(_p):
+                            os.remove(_p)
+                    except OSError:
+                        pass
+                raise
+        finally:
+            try:
+                session.close()
+            except Exception:
+                pass
+            shutil.rmtree(stage, ignore_errors=True)
