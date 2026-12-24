@@ -772,7 +772,8 @@ async function openUserBySecUid(sec_uid) {
     }
   } catch (e) {
     if (seq !== searchSeq) return;
-    showToast('作者信息解析失败：' + (e.message || '未知错误'), 'warn');
+    // 资料接口失败不阻断主页作品加载；仍使用胶囊里已有的昵称/头像。
+    // 如果作品列表也失败，loadUserPage 会给出明确错误提示。
   }
   if (seq !== searchSeq) return;
   await loadUserPage(1);

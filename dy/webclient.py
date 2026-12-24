@@ -656,6 +656,7 @@ def _author_profile_http(sec_uid, ck):
                 code, ("（%s）" % msg) if msg else "")
         elif status == 200 and not snippet:
             last_err = "抖音资料接口返回空响应"
+            break
         else:
             last_err = "抖音资料接口返回 HTTP %s%s" % (
                 status, ("：" + snippet) if snippet else "")
@@ -729,6 +730,31 @@ def fetch_user_profile(sec_uid, cookie=None, force=False):
             pass
         return dict(cached[1])
     user, err = _author_profile_http(sec, ck)
+    if not user:
+        # 资料接口偶尔返回 HTTP 200 空响应；用作者作品首条 author 信息兜底，
+        # 避免作者胶囊/主页入口因资料接口空响应直接报错。
+        try:
+            posts, _perr = _author_posts_http(sec, ck, 0, 18)
+        except Exception:
+            posts = None
+        items = (posts or {}).get("items") if isinstance(posts, dict) else None
+        if isinstance(items, list) and items and isinstance(items[0], dict):
+            first = items[0]
+            user = {
+                "sec_uid": sec,
+                "uid": str(first.get("author_uid") or ""),
+                "unique_id": str(first.get("author_unique_id") or ""),
+                "nickname": str(first.get("author") or ""),
+                "avatar": str(first.get("avatar") or ""),
+                "signature": "",
+                "aweme_count": 0,
+                "following_count": 0,
+                "follower_count": 0,
+                "total_favorited": 0,
+                "live_status": 0,
+                "room_id": "0",
+            }
+            err = ""
     if not user:
         raise RuntimeError(err or "获取用户信息失败")
     if not user.get("sec_uid"):
