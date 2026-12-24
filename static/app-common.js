@@ -115,11 +115,11 @@ function avatarImageUrl(url, width) {
       var w = Number(width) || 160;
       if ([64, 100, 160, 320].indexOf(w) < 0) w = 160;
       return '/api/thumbnail?url=' + encodeURIComponent(raw) +
-             '&w=' + w + '&avatar=1';
+             '&w=' + w + '&avatar=1&v=2';
     }
     return thumbUrl(raw);
   } catch (e) {
-    return '/api/thumbnail?url=' + encodeURIComponent(raw) + '&avatar=1';
+    return '/api/thumbnail?url=' + encodeURIComponent(raw) + '&avatar=1&v=2';
   }
 }
 

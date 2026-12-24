@@ -81,7 +81,7 @@ _LOGIN_LOCK = threading.Lock()
 _MAX_BODY = 4 * 1024 * 1024
 _THUMB_SEM = threading.BoundedSemaphore(1)
 _AVATAR_CACHE_MAX_BYTES = 30 * 1024 * 1024
-_AVATAR_CACHE_TTL = 30 * 86400
+_AVATAR_CACHE_TTL = 7 * 86400
 _AVATAR_CACHE_LOCK = threading.Lock()
 _AVATAR_CACHE_BYTES = None
 _LOOPBACK_NAMES = {"localhost", "127.0.0.1", "::1"}
@@ -1857,7 +1857,7 @@ def api_thumbnail(h, params):
         cached = _avatar_cache_get(avatar_key)
         if cached is not None:
             h._send_bytes(cached, 200, "image/webp",
-                          {"Cache-Control": "private, max-age=604800"})
+                          {"Cache-Control": "private, max-age=86400"})
             return
     if not _THUMB_SEM.acquire(timeout=6.0):
         h._error("缩略图代理繁忙，请稍后重试", 503)
@@ -1867,7 +1867,7 @@ def api_thumbnail(h, params):
             cached = _avatar_cache_get(avatar_key)
             if cached is not None:
                 h._send_bytes(cached, 200, "image/webp",
-                              {"Cache-Control": "private, max-age=604800"})
+                              {"Cache-Control": "private, max-age=86400"})
                 return
         body, ct, last_err = _fetch_thumbnail_body(url)
         if body is None:
@@ -1878,7 +1878,7 @@ def api_thumbnail(h, params):
             if cacheable:
                 _avatar_cache_put(avatar_key, out)
                 h._send_bytes(out, 200, out_ct,
-                              {"Cache-Control": "private, max-age=604800"})
+                              {"Cache-Control": "private, max-age=86400"})
             else:
                 h._send_bytes(out, 200, out_ct,
                               {"Cache-Control": "private, max-age=300"})
