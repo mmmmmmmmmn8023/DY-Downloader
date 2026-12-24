@@ -210,7 +210,6 @@ async function loadHistoryPage(page) {
     historyPages = pages;
     historyItems = d.items || [];
     renderHistory();
-    if (body) body.scrollTop = 0;
   } catch (e) {
     if (seq !== historyLoadSeq) return;
     if (body) body.innerHTML = _histEmpty('ic-error', e.message || '加载失败', '');

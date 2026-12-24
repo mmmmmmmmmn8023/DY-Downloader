@@ -559,25 +559,6 @@ function renderUserCard(user) {
 
 // ==================== 用户主页模式 ====================
 // 与 BLBLD 的 loadVideoPage 一致的翻页加载：上一页/页码/下一页/共 N 页
-function scrollUserPageToTop() {
-  try {
-    var tabs = document.getElementById('tabs');
-    if (tabs && !tabs.classList.contains('hidden')) {
-      var nav = document.querySelector('.navbar');
-      var navH = nav ? nav.getBoundingClientRect().height : 0;
-      var tabsTop = tabs.getBoundingClientRect().top + (window.pageYOffset || window.scrollY || 0);
-      var target = Math.max(0, tabsTop - navH);
-      window.scrollTo(0, target);
-      if (document.documentElement) document.documentElement.scrollTop = target;
-      if (document.body) document.body.scrollTop = target;
-      return;
-    }
-    window.scrollTo(0, 0);
-    if (document.documentElement) document.documentElement.scrollTop = 0;
-    if (document.body) document.body.scrollTop = 0;
-  } catch (e) {}
-}
-
 async function loadUserPage(page) {
   if (!currentUser || !currentUser.sec_uid) return false;
   page = Math.max(1, parseInt(page, 10) || 1);
@@ -598,7 +579,6 @@ async function loadUserPage(page) {
     updateTabCounts();
     renderUserCard(currentUser);
     renderCurrentItems();
-    scrollUserPageToTop();
     return true;
   }
 
@@ -635,7 +615,6 @@ async function loadUserPage(page) {
     updateTabCounts();
     renderUserCard(currentUser);
     renderCurrentItems();
-    scrollUserPageToTop();
     if (page === 1 && !parsedItems.length) showToast('该作者暂无作品', 'warn');
     return true;
   } catch (e) {
