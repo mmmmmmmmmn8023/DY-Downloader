@@ -545,10 +545,13 @@ function renderUserCard(user) {
   if (label) label.textContent = '作品数';
   var countEl = document.getElementById('userItemCount');
   if (countEl) {
-    if (user.aweme_count != null && isFinite(user.aweme_count)) {
-      countEl.textContent = fmtCount(user.aweme_count);
-    } else {
+    var ac = _numOrNull(user.aweme_count);
+    if (ac != null && ac > 0) {
+      countEl.textContent = fmtCount(ac);
+    } else if (parsedItems.length) {
       countEl.textContent = String(parsedItems.length);
+    } else {
+      countEl.textContent = '0';
     }
   }
 

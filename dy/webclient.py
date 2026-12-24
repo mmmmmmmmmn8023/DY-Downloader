@@ -665,6 +665,51 @@ def _author_profile_http(sec_uid, ck):
     return None, last_err
 
 
+def _author_profile_from_cache(sec_uid):
+    """资料接口空响应时，用本地作者缓存里已保存的资料兜底（只读）。"""
+    sec = str(sec_uid or "").strip()
+    if not sec:
+        return None
+    cache_dir = os.path.join(db.DATA_DIR, "author_cache")
+    try:
+        names = os.listdir(cache_dir)
+    except OSError:
+        return None
+    skip_words = ("_progress", "rematch", "archive", "resolved", "newdouyin",
+                  "process", "match", "fetch", "rename", "login", "migration",
+                  "coop_backfill", "redownload", "cleanup", "move", "duplicates")
+    for fn in names:
+        if not fn.endswith(".json") or any(x in fn for x in skip_words):
+            continue
+        try:
+            with open(os.path.join(cache_dir, fn), "r", encoding="utf-8") as f:
+                d = json.load(f)
+        except Exception:
+            continue
+        if not isinstance(d, dict):
+            continue
+        prof = d.get("profile")
+        if not isinstance(prof, dict):
+            continue
+        if str(prof.get("sec_uid") or d.get("sec_uid") or "") != sec:
+            continue
+        return {
+            "sec_uid": sec,
+            "uid": str(prof.get("uid") or d.get("uid") or ""),
+            "unique_id": str(prof.get("unique_id") or ""),
+            "nickname": str(prof.get("nickname") or d.get("nickname") or ""),
+            "avatar": str(prof.get("avatar") or ""),
+            "signature": str(prof.get("signature") or ""),
+            "aweme_count": _as_int(prof.get("aweme_count")),
+            "following_count": _as_int(prof.get("following_count")),
+            "follower_count": _as_int(prof.get("follower_count")),
+            "total_favorited": _as_int(prof.get("total_favorited")),
+            "live_status": _as_int(prof.get("live_status")),
+            "room_id": str(prof.get("room_id") or "0"),
+        }
+    return None
+
+
 def _author_posts_http(sec_uid, ck, cursor_i, count_i):
     """纯 HTTP 签名获取作者作品（一页）；返回 (result_or_None, error)。"""
     proxy, verify = _http_config()
@@ -731,6 +776,15 @@ def fetch_user_profile(sec_uid, cookie=None, force=False):
         return dict(cached[1])
     user, err = _author_profile_http(sec, ck)
     if not user:
+        # 先用本地作者缓存补齐完整资料（昵称/抖音号/签名/作品数/统计）
+        try:
+            cached_user = _author_profile_from_cache(sec)
+        except Exception:
+            cached_user = None
+        if cached_user:
+            user = cached_user
+            err = ""
+    if not user:
         # 资料接口偶尔返回 HTTP 200 空响应；用作者作品首条 author 信息兜底，
         # 避免作者胶囊/主页入口因资料接口空响应直接报错。
         try:
@@ -747,7 +801,7 @@ def fetch_user_profile(sec_uid, cookie=None, force=False):
                 "nickname": str(first.get("author") or ""),
                 "avatar": str(first.get("avatar") or ""),
                 "signature": "",
-                "aweme_count": 0,
+                "aweme_count": None,
                 "following_count": 0,
                 "follower_count": 0,
                 "total_favorited": 0,
