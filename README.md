@@ -112,4 +112,3 @@ for f in static/*.js; do node --check "$f"; done
 - 头像类（当前登录用户、资料卡、常用作者、监控列表）走 `/api/thumbnail?...&avatar=1&v=2`：服务端缓存到 `data/.cache/avatars/`，30MB LRU、7 天 TTL、Pillow 缩放转 WebP，浏览器缓存 1 天
 - 明确不缓存：搜索候选头像、视频封面、动态多图、表情、直播封面、全屏预览原图、内联 SVG
 - `/api/thumbnail` 代理并发 1，保留域名白名单、图片验证、大小上限、普通请求失败后浏览器指纹回退
-- 旧库匹配/补记录/补全信息/`legacy_missing` 已清理
