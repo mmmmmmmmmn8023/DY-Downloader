@@ -1425,6 +1425,29 @@ def api_auto_log_clear(h, data):
     h._json({"ok": True})
 
 
+def _auto_submit_entry(url, entry):
+    """自动监控提交器：带元数据入队，失败回调交回 AutoMonitor 处理重试/冷却。"""
+    if MANAGER is None:
+        raise RuntimeError("下载管理器未初始化")
+    entry = entry or {}
+    sec = str(entry.get("sec_uid") or "")
+    aid = str(entry.get("aweme_id") or "")
+    if aid:
+        if db.history_get(aid):
+            return {"skipped": "downloaded"}
+        if MANAGER.find_active(aid):
+            return {"skipped": "active"}
+
+    def _on_done(task_id, status, message=""):
+        try:
+            if AUTO is not None:
+                AUTO.on_task_done(sec, aid, status == "done", status, message or "")
+        except Exception:
+            pass
+
+    return MANAGER.submit(url, None, source="auto", on_done=_on_done, aweme_id=aid)
+
+
 # ==================== 百度网盘同步 ====================
 def _need_sync(h):
     if SYNC is None:
@@ -2002,7 +2025,9 @@ def main():
     else:
         AUTH_ENABLED = not _is_loopback(host)
     MANAGER = DownloadManager(log_fn)
-    AUTO = AutoMonitor(log_fn=log_fn, submit_fn=lambda url: MANAGER.submit(url, None))
+    AUTO = AutoMonitor(log_fn=log_fn,
+                       submit_fn=lambda url: MANAGER.submit(url, None, source="auto"),
+                       submit_entry_fn=_auto_submit_entry)
     LIVE = LiveManager(log_fn=log_fn,
                        download_root_getter=lambda: get_download_base(db.get_config()),
                        account_name_getter=lambda: dy_account.get_account_name(db.get_config()),

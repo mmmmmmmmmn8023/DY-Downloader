@@ -123,6 +123,7 @@ function fillAutoForm(cfg) {
   if (sel) sel.disabled = !enabled;
   setVal('autoCutoffDate', cfg.auto_cutoff_date || '');
   setVal('autoCooldown', cfg.auto_cooldown_minutes == null ? 30 : cfg.auto_cooldown_minutes);
+  setVal('autoBatchLimit', cfg.auto_batch_limit == null ? 5 : cfg.auto_batch_limit);
   setVal('autoNotifyUrls', cfg.wecom_webhook || '');
 }
 
@@ -475,6 +476,13 @@ async function saveAutoConfig() {
     if (cooldownEl) { try { cooldownEl.focus(); } catch (e) {} }
     return;
   }
+  var batchEl = g('autoBatchLimit');
+  var batchRaw = batchEl && batchEl.value.trim() !== '' ? parseInt(batchEl.value, 10) : 5;
+  if (!(batchRaw >= 1 && batchRaw <= 50)) {
+    showToast('每轮提交上限需为 1~50 个', 'err');
+    if (batchEl) { try { batchEl.focus(); } catch (e) {} }
+    return;
+  }
   var notify = ((g('autoNotifyUrls') || {}).value || '').trim();
   if (notify && !/^https?:\/\//i.test(notify)) {
     showToast('完成通知需以 http:// 或 https:// 开头', 'err');
@@ -485,6 +493,7 @@ async function saveAutoConfig() {
     auto_interval: interval,
     auto_cutoff_date: cdRaw,
     auto_cooldown_minutes: cooldownRaw,
+    auto_batch_limit: batchRaw,
     wecom_webhook: notify
   };
   var btn = g('autoSaveBtn');

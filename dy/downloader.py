@@ -409,6 +409,7 @@ class DownloadManager:
         self._lock = threading.RLock()
         self._tasks = {}
         self._cancel_events = {}
+        self._done_callbacks = {}
         self._version_seq = int(time.time() * 1000)
         self._executor = ThreadPoolExecutor(max_workers=MAX_CONCURRENT_CAP + 2,
                                             thread_name_prefix="dydl")
@@ -439,7 +440,8 @@ class DownloadManager:
                     return dict(t)
         return None
 
-    def submit(self, source_url, item=None, restored=False, task_id=None, source=""):
+    def submit(self, source_url, item=None, restored=False, task_id=None, source="",
+               on_done=None, aweme_id=""):
         task_id = str(task_id or uuid.uuid4().hex[:12])
         now = time.time()
         item = item or {}
@@ -447,7 +449,7 @@ class DownloadManager:
         task = {
             "task_id": task_id,
             "source_url": str(source_url or ""),
-            "aweme_id": str(item.get("aweme_id") or ""),
+            "aweme_id": str(aweme_id or item.get("aweme_id") or ""),
             "kind": str(item.get("kind") or ""),
             "title": str(item.get("title") or "解析中…"),
             "author": str(item.get("author") or ""),
@@ -468,6 +470,8 @@ class DownloadManager:
             self._version_seq += 1
             task["_v"] = self._version_seq
             self._cancel_events[task_id] = threading.Event()
+            if callable(on_done):
+                self._done_callbacks[task_id] = on_done
         db.queue_add(task_id, task["source_url"], {"source": src} if src else None)
         self._executor.submit(self._run, task_id)
         return self.public_task(task_id)
@@ -605,6 +609,8 @@ class DownloadManager:
     def _run(self, task_id):
         ev = self._cancel_events.get(task_id) or threading.Event()
         acquired = False
+        final_status = "error"
+        final_message = ""
         try:
             if ev.is_set():
                 raise DownloadCancelled()
@@ -659,19 +665,29 @@ class DownloadManager:
                 msg = "下载完成（视频）"
             self._set(task_id, status="done", progress=100, message=msg,
                       files=files, finished_at=time.time())
+            final_status, final_message = "done", msg
             self._log("info", "任务 %s 完成：%s" % (task_id, item.get("title") or ""))
         except DownloadCancelled:
             self._set(task_id, status="cancelled", message="已取消", finished_at=time.time())
+            final_status, final_message = "cancelled", "已取消"
             self._log("info", "任务 %s 已取消" % task_id)
         except Exception as e:
             msg = str(e) or "下载失败"
             self._set(task_id, status="error", message=msg[:300],
                       error_code=getattr(e, "code", "") or "", finished_at=time.time())
+            final_status, final_message = "error", msg
             self._log("error", "任务 %s 失败：%s" % (task_id, msg[:200]))
         finally:
             if acquired:
                 self._release_slot()
             db.queue_remove(task_id)
+            with self._lock:
+                cb = self._done_callbacks.pop(task_id, None)
+            if cb is not None:
+                try:
+                    cb(task_id, final_status, final_message)
+                except Exception as e:
+                    self._log("warn", "任务 %s 完成回调异常：%s" % (task_id, str(e)[:160]))
 
     def _resolve_author_uid(self, item):
         """作者数字 UID：优先作品字段，其次历史记录，最后查作者资料；失败回退未知UID。"""

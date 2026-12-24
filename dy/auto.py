@@ -22,6 +22,7 @@ DEFAULT_AUTO_CONFIG = {
     "auto_interval": 30,
     "auto_cutoff_date": "",
     "auto_cooldown_minutes": 30,
+    "auto_batch_limit": 5,
     "wecom_webhook": "",
 }
 _BOOL_FIELDS = ("auto_enabled",)
@@ -148,6 +149,9 @@ def _sanitize_config(raw):
     cooldown = raw.get("auto_cooldown_minutes")
     if isinstance(cooldown, int) and not isinstance(cooldown, bool) and 0 <= cooldown <= 10080:
         cfg["auto_cooldown_minutes"] = cooldown
+    batch_limit = raw.get("auto_batch_limit")
+    if isinstance(batch_limit, int) and not isinstance(batch_limit, bool) and 1 <= batch_limit <= 50:
+        cfg["auto_batch_limit"] = batch_limit
     for key in _URL_FIELDS:
         value = raw.get(key)
         if isinstance(value, str) and len(value) <= _MAX_URL_LEN:
@@ -276,9 +280,11 @@ def _auto_cutoff_ts(cfg):
 class AutoMonitor:
     """自动监控调度器。线程安全：配置/用户列表通过 SQLite app_config 持久化。"""
 
-    def __init__(self, log_fn=None, submit_fn=None, posts_fn=None, now_fn=None):
+    def __init__(self, log_fn=None, submit_fn=None, posts_fn=None, now_fn=None,
+                 submit_entry_fn=None):
         self.log_fn = log_fn
         self.submit_fn = submit_fn
+        self.submit_entry_fn = submit_entry_fn
         self.posts_fn = posts_fn if posts_fn is not None else webclient.fetch_user_posts
         self.now_fn = now_fn if now_fn is not None else time.time
         self._lock = threading.RLock()
@@ -483,6 +489,17 @@ class AutoMonitor:
                 if raw_cd < 0 or raw_cd > 10080:
                     return False, "风控冷却必须为 0~10080 的整数（分钟）"
                 new["auto_cooldown_minutes"] = int(raw_cd)
+            if "auto_batch_limit" in patch:
+                raw_bl = patch["auto_batch_limit"]
+                if isinstance(raw_bl, bool) or not isinstance(raw_bl, (int, float)):
+                    return False, "每轮提交上限必须为 1~50 的整数"
+                if isinstance(raw_bl, float):
+                    if not raw_bl.is_integer():
+                        return False, "每轮提交上限必须为 1~50 的整数"
+                    raw_bl = int(raw_bl)
+                if raw_bl < 1 or raw_bl > 50:
+                    return False, "每轮提交上限必须为 1~50 的整数"
+                new["auto_batch_limit"] = int(raw_bl)
             for key in _URL_FIELDS:
                 if key in patch:
                     ok, result = _validate_url_field(key, patch[key])
@@ -763,6 +780,33 @@ class AutoMonitor:
             self._fail_counts.pop(sec_uid, None)
             self._fail_times.pop(sec_uid, None)
 
+    def on_task_done(self, sec_uid, aweme_id, ok, status="", message=""):
+        """自动下载任务完成回调：失败时移出已见名单并进入风控冷却。"""
+        if ok:
+            return
+        sec = str(sec_uid or "").strip()
+        aid = str(aweme_id or "").strip()
+        if not sec or not aid:
+            return
+        try:
+            _seen_unmark(sec, aid)
+        except Exception:
+            pass
+        now = self._now()
+        msg = _short_err(message or status or "下载失败", 160)
+        fails = self._record_fail(sec, now)
+        risk_words = ("风控", "分享页未找到", "限流", "频繁", "HTTP 429", "HTTP 403", "解析失败")
+        if any(w in msg for w in risk_words):
+            with self._lock:
+                self._fail_counts[sec] = max(self._fail_counts.get(sec, 0), 3)
+            fails = 3
+        try:
+            self._update_user_fields(sec, {"last_error": "自动下载失败：%s" % msg})
+        except Exception:
+            pass
+        self._log("warn", "自动下载失败：作品 %s（%s），已移出已见名单；连续失败 %d 次，将进入风控冷却"
+                  % (aid, msg, fails))
+
     def _auto_need_full_scan(self, sec_uid, cfg, force_full=False, now=None):
         cutoff_date = str(cfg.get("auto_cutoff_date") or "").strip()
         if not cutoff_date or force_full:
@@ -781,10 +825,15 @@ class AutoMonitor:
     def _run_round(self, force_full=False):
         cfg = self.get_config()
         cooldown_min = max(0, int(cfg.get("auto_cooldown_minutes") or 0))
+        try:
+            submit_limit = max(1, min(50, int(cfg.get("auto_batch_limit") or 5)))
+        except Exception:
+            submit_limit = 5
         cutoff_ts = _auto_cutoff_ts(cfg)
         with self._lock:
             users_snapshot = self._load_users_unlocked()
         new_entries = []
+        submitted_this_round = 0
 
         for u in users_snapshot:
             if not u.get("enabled"):
@@ -805,6 +854,7 @@ class AutoMonitor:
                 errors = []
                 old_count = 0
                 downloaded_count = 0
+                hit_limit = False
                 cursor = 0
                 page = 0
                 all_older = False
@@ -854,6 +904,11 @@ class AutoMonitor:
                             _seen_mark(sec_uid, aid, now)
                             downloaded_count += 1
                             continue
+                        if submitted_this_round >= submit_limit:
+                            hit_limit = True
+                            self._log("info", "监控用户 %s 本轮达到提交上限 %d，剩余作品下一轮继续"
+                                      % (nickname, submit_limit))
+                            break
                         title = str(it.get("title") or "无标题")[:200]
                         author = str(it.get("author") or nickname)
                         source_url = str(it.get("source_url") or "")
@@ -869,24 +924,38 @@ class AutoMonitor:
                             "kind": str(it.get("kind") or ""),
                             "cover": str(it.get("cover") or ""),
                         }
-                        if self.submit_fn is None:
+                        if self.submit_entry_fn is None and self.submit_fn is None:
                             msg = "未配置自动下载提交器"
                             errors.append(msg)
                             self._log("error", "监控自动下载失败：%s - %s（%s）"
                                       % (author, title[:60], msg))
                             continue
+                        # 先暂记已见，避免同一作品在同一轮/并发回调中被重复提交；
+                        # 下载失败由 on_task_done 精确移出，下载成功则保留。
+                        _seen_mark(sec_uid, aid, now)
                         try:
-                            self.submit_fn(source_url)
+                            if self.submit_entry_fn is not None:
+                                submitted = self.submit_entry_fn(source_url, entry)
+                            else:
+                                submitted = self.submit_fn(source_url)
                         except Exception as e:
+                            try:
+                                _seen_unmark(sec_uid, aid)
+                            except Exception:
+                                pass
                             msg = "提交下载失败：%s" % _short_err(e)
                             errors.append(msg)
                             self._log("error", "监控自动下载失败：%s - %s（%s）"
                                       % (author, title[:60], msg))
                             continue
-                        _seen_mark(sec_uid, aid, now)
+                        if isinstance(submitted, dict) and submitted.get("skipped"):
+                            continue
                         user_new.append(entry)
                         new_entries.append(entry)
                         batch_new += 1
+                        submitted_this_round += 1
+                    if hit_limit:
+                        break
                     if all_older:
                         if full_scan:
                             self._log("info", "监控用户 %s 第 %d 批均早于起始日期，停止继续扫描"
@@ -933,7 +1002,7 @@ class AutoMonitor:
                     cursor = next_cursor
                     time.sleep(0.3)
 
-                if full_scan and cutoff_date:
+                if full_scan and cutoff_date and not hit_limit:
                     try:
                         db.auto_scan_set(sec_uid, cutoff_date, time.time())
                     except Exception:
@@ -946,10 +1015,10 @@ class AutoMonitor:
                 if user_new:
                     updates["last_new_at"] = now
                 self._update_user_fields(sec_uid, updates)
-                self._clear_fail(sec_uid)
                 if user_new:
-                    self._log("info", "监控用户 %s 发现 %d 个新作品"
-                              % (nickname, len(user_new)))
+                    self._log("info", "监控用户 %s 发现 %d 个新作品%s"
+                              % (nickname, len(user_new),
+                                 ("（本轮达到提交上限 %d）" % submit_limit) if hit_limit else ""))
                 elif old_count:
                     self._log("info", "监控用户 %s 无新内容%s（%d 条早于起始日期）"
                               % (nickname, "" if full_scan else "（快速检查）", old_count))
