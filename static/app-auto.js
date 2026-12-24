@@ -216,9 +216,6 @@ function renderAutoUsers() {
     var name = String(u.nickname || '抖音作者');
     var enabled = u.enabled !== false;
     var init = escapeHtml(name.slice(0, 1) || '抖');
-    var checkIcon = enabled
-      ? '<span style="width:12px;height:12px;border-radius:50%;background:#fe2c55;flex-shrink:0;"></span>'
-      : '<span style="width:12px;height:12px;border-radius:50%;border:1.5px solid #30363d;flex-shrink:0;"></span>';
     var avatar = u.avatar
       ? '<img class="au-avatar" src="' + escapeAttr(avatarImageUrl(u.avatar, 160)) + '" alt="" onerror="thumbError(this,\'avatar\')"><span class="au-avatar" style="display:none;align-items:center;justify-content:center;background:#fe2c55;color:#fff;font-size:11px;">' + init + '</span>'
       : '<span class="au-avatar" style="display:flex;align-items:center;justify-content:center;background:#fe2c55;color:#fff;font-size:11px;">' + init + '</span>';
@@ -228,7 +225,7 @@ function renderAutoUsers() {
       (liveOn ? '已开启自动录播，点击关闭' : '开启后该作者开播会自动录制') + '"><svg class="i"><use href="#ic-live"/></svg>录播</button>';
     var titleText = name + ' UID:' + sec;
     return '<div class="auto-up-item' + (enabled ? ' checked' : '') + '" data-sec="' + escapeAttr(sec) + '" onclick="toggleAutoUp(this.dataset.sec)" title="' + escapeAttr(titleText) + '">' +
-      checkIcon + avatar + errBadge + liveBtn +
+      avatar + errBadge + liveBtn +
       '<button class="au-remove" data-sec="' + escapeAttr(sec) + '" onclick="event.stopPropagation(); removeAutoUp(this.dataset.sec)" title="移出列表">&times;</button>' +
     '</div>';
   }).join('');
