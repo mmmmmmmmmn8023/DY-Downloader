@@ -79,10 +79,3 @@ def clear():
     with _LOCK:
         _CACHE.clear()
 
-
-def stats():
-    now = time.time()
-    with _LOCK:
-        _purge_expired_locked(now)
-        return {"entries": len(_CACHE), "ttl_seconds": TTL_SECONDS,
-                "max_entries": MAX_ENTRIES}

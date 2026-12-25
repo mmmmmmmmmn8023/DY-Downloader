@@ -27,7 +27,6 @@
 
 !/dy/douyin/
 !/dy/douyin/__init__.py
-!/dy/douyin/browser_worker.py
 !/dy/douyin/client.py
 !/dy/douyin/cooperation.py
 !/dy/douyin/links.py

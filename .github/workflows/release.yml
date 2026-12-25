@@ -115,7 +115,7 @@ jobs:
             dy/__init__.py \
             dy/core/__init__.py dy/core/db.py dy/core/auth.py \
             dy/douyin/__init__.py dy/douyin/client.py dy/douyin/webclient.py \
-            dy/douyin/parser.py dy/douyin/browser_worker.py dy/douyin/sign/signer.py \
+            dy/douyin/parser.py dy/douyin/sign/signer.py \
             dy/douyin/sign/LICENSE dy/douyin/sign/NOTICE.md \
             dy/download/downloader.py \
             dy/auto/monitor.py \
@@ -139,7 +139,7 @@ jobs:
             dy/__init__.py \
             dy/core/__init__.py dy/core/db.py dy/core/auth.py \
             dy/douyin/__init__.py dy/douyin/client.py dy/douyin/webclient.py \
-            dy/douyin/parser.py dy/douyin/browser_worker.py dy/douyin/sign/signer.py \
+            dy/douyin/parser.py dy/douyin/sign/signer.py \
             dy/douyin/sign/LICENSE dy/douyin/sign/NOTICE.md \
             dy/download/downloader.py \
             dy/auto/monitor.py \

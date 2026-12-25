@@ -619,7 +619,7 @@ def queue_load():
     return out
 
 
-# ----------------------- 云端同步（dy/sync.py 使用） -----------------------
+# ----------------------- 云端同步（dy/sync/cloud.py 使用） -----------------------
 # 本段为百度网盘自动同步新增，只追加同步相关表与函数，不改动上面既有函数的行为。
 # 风格与现有函数一致：_LOCK 串行化 + 每次 _connect() 新建连接（PRAGMA busy_timeout）。
 
@@ -634,25 +634,6 @@ def _sync_row_to_dict(row):
     return {"path": row["path"], "size": row["size"], "mtime": row["mtime"],
             "status": row["status"], "remote": row["remote"], "error": row["error"],
             "attempts": row["attempts"], "ts": row["ts"]}
-
-
-def sync_get(path):
-    """取单个文件的同步状态，未记录返回 {}。"""
-    path = str(path or "")
-    if not path:
-        return {}
-    with _LOCK:
-        conn = _connect()
-        try:
-            row = conn.execute(
-                "SELECT path,size,mtime,status,remote,error,attempts,ts FROM sync_files WHERE path=?",
-                (path,),
-            ).fetchone()
-        finally:
-            conn.close()
-    if not row:
-        return {}
-    return _sync_row_to_dict(row)
 
 
 def sync_get_many(paths):

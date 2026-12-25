@@ -120,11 +120,6 @@ def resolve_author(uid, nickname='', sec_uid='', unique_id=''):
             conn.close()
 
 
-def resolve_author_dir(uid, nickname=''):
-    info = resolve_author(uid, nickname)
-    return info['author_dir']
-
-
 def record_profile(profile):
     """抓取作者资料后调用：只更新昵称/sec_uid，不改 author_dir。"""
     if not isinstance(profile, dict):

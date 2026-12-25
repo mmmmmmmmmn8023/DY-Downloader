@@ -92,18 +92,6 @@ def _seen_mark(sec_uid, aweme_id, ts):
         )
 
 
-def _seen_mark_many(sec_uid, aweme_ids, ts):
-    ids = [str(a) for a in (aweme_ids or []) if str(a or "").strip()]
-    if not ids:
-        return 0
-    with _seen_conn() as conn:
-        conn.executemany(
-            "INSERT OR IGNORE INTO monitor_seen(sec_uid, aweme_id, ts) VALUES(?,?,?)",
-            [(str(sec_uid), aid, float(ts)) for aid in ids],
-        )
-    return len(ids)
-
-
 def _seen_unmark(sec_uid, aweme_id):
     try:
         with _seen_conn() as conn:

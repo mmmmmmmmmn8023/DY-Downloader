@@ -49,7 +49,7 @@ _load_dotenv()
 from dy import __version__
 from dy.core import account as dy_account, auth, db, item_cache
 from dy.douyin import links as dy_links, user as dy_user, webclient as dy_webclient
-from dy.douyin.client import DouyinClient, resolve_text, UA as DY_UA
+from dy.douyin.client import resolve_text, UA as DY_UA
 from dy.douyin.parser import _media_allowed
 from dy.download.downloader import (
     DownloadManager, get_download_base, validate_download_dir,

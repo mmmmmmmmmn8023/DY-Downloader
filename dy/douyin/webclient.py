@@ -1,14 +1,11 @@
 # -*- coding: utf-8 -*-
-"""主进程侧浏览器抓取客户端：通过子进程调用 browser_worker.py（不直接 import playwright）。"""
+"""抖音作者/账号数据抓取客户端（纯 HTTP 签名，负责资料、作品列表、点赞/收藏与 Cookie 检测）。"""
 from __future__ import annotations
 
 import hashlib
 import json
 import os
 import re
-import signal
-import subprocess
-import sys
 import time
 
 from curl_cffi import requests as cffi_requests
@@ -21,10 +18,7 @@ from .sign import (
 from .parser import _clean_title, _media_allowed
 from .user import normalize_user
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-WORKER_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "browser_worker.py")
 MAX_COOKIE_LEN = 16384
-WORKER_TIMEOUT = 90
 SELF_CACHE_KEY = "douyin_self_profile"
 SELF_CACHE_TTL = 6 * 3600
 _SELF_LIST_CACHE = {}
@@ -43,108 +37,9 @@ _PROFILE_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 _SEC_UID_RE = re.compile(r"^[A-Za-z0-9_-]{8,200}$")
 
 
-def browser_python():
-    """浏览器工作进程使用的 Python：DY_BROWSER_PYTHON > <BASE_DIR>/.venv/bin/python > sys.executable。"""
-    env = (os.environ.get("DY_BROWSER_PYTHON") or "").strip()
-    if env:
-        return env
-    candidate = os.path.join(BASE_DIR, ".venv", "bin", "python")
-    if os.path.exists(candidate):
-        return candidate
-    return sys.executable
-
-
-def browser_path():
-    """Playwright 浏览器目录：DY_BROWSER_PATH > <BASE_DIR>/.browser（存在时）> 不设置。"""
-    env = (os.environ.get("DY_BROWSER_PATH") or "").strip()
-    if env:
-        return env
-    candidate = os.path.join(BASE_DIR, ".browser")
-    if os.path.isdir(candidate):
-        return candidate
-    return ""
-
-
-def _worker_env():
-    env = dict(os.environ)
-    path = browser_path()
-    if path:
-        env["PLAYWRIGHT_BROWSERS_PATH"] = path
-    env.setdefault("PYTHONIOENCODING", "utf-8")
-    return env
-
-
 def _short_error(value, limit=160):
     text = str(value if value is not None else "").replace("\r", " ").replace("\n", " ").strip()
     return text[:limit]
-
-
-def _run_worker(job, timeout=WORKER_TIMEOUT):
-    """运行 browser_worker.py 子进程，返回其 JSON 结果 dict；任何失败都返回 {ok:false,error}。"""
-    try:
-        payload = json.dumps(job, ensure_ascii=False)
-    except Exception as e:
-        return {"ok": False, "error": "浏览器任务序列化失败：%s" % type(e).__name__}
-    try:
-        proc = subprocess.Popen(
-            [browser_python(), WORKER_PATH],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            start_new_session=True,
-            env=_worker_env(),
-            cwd=BASE_DIR,
-        )
-    except Exception as e:
-        return {"ok": False, "error": "无法启动浏览器辅助进程：%s" % _short_error(e)}
-    timed_out = False
-    out, err = "", ""
-    try:
-        try:
-            out, err = proc.communicate(payload, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except Exception:
-                pass
-            try:
-                out, err = proc.communicate(timeout=5)
-            except Exception:
-                out, err = "", ""
-    finally:
-        # 无论正常结束还是超时，都清理 worker 进程组（Chromium 子进程）
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except Exception:
-            pass
-        if proc.poll() is None:
-            try:
-                proc.kill()
-            except Exception:
-                pass
-        try:
-            proc.wait(timeout=3)
-        except Exception:
-            pass
-    if timed_out:
-        return {"ok": False, "error": "浏览器抓取超时（超过 %d 秒），请稍后重试" % int(timeout)}
-    result = None
-    for line in reversed([ln.strip() for ln in (out or "").splitlines() if ln.strip()]):
-        try:
-            obj = json.loads(line)
-        except Exception:
-            continue
-        if isinstance(obj, dict):
-            result = obj
-            break
-    if result is None:
-        tail = _short_error(err, 200)
-        return {"ok": False, "error": "浏览器辅助进程返回异常" + ("：%s" % tail if tail else "")}
-    return result
 
 
 def _validate_sec_uid(sec_uid):
@@ -621,11 +516,6 @@ def _normalize_items(raw_items):
     return items
 
 
-def _worker_error(result, prefix):
-    err = _short_error(result.get("error") or "未知错误", 220)
-    return "%s：%s" % (prefix, err)
-
-
 def _http_config():
     try:
         cfg = db.get_config()
@@ -931,44 +821,6 @@ def fetch_user_posts_page(sec_uid, page=1, count=12, cookie=None):
         "total_pages": total_pages,
         "has_more": has_more,
         "cursor": _as_int(state.get("next_cursor"), 0),
-    }
-
-
-def fetch_user_bundle(sec_uid, cursor=0, count=18, cookie=None):
-    """抓取用户资料 + 一页作品（纯 HTTP）；返回 {user, items, cursor, has_more}。"""
-    sec = _validate_sec_uid(sec_uid)
-    ck = _resolve_cookie(cookie)
-    if not ck:
-        raise RuntimeError("未设置抖音 Cookie，请先在账号设置中填写")
-    if len(ck) > MAX_COOKIE_LEN:
-        raise RuntimeError("Cookie 过长")
-    cursor_i = max(0, _as_int(cursor, 0))
-    count_i = max(1, min(50, _as_int(count, 18) or 18))
-    posts = fetch_user_posts(sec, cursor=cursor_i, count=count_i, cookie=ck)
-    items = posts.get("items") or []
-    user = None
-    try:
-        user = fetch_user_profile(sec, cookie=ck)
-    except Exception:
-        # 资料接口失败时用首条作品的作者信息兜底
-        if items:
-            first = items[0]
-            fallback = {
-                "sec_uid": sec,
-                "uid": first.get("author_uid") or "",
-                "nickname": first.get("author") or "",
-                "avatar_larger": {"url_list": [first.get("avatar")] if first.get("avatar") else []},
-            }
-            user = normalize_user(fallback, sec_uid=sec)
-        else:
-            user = normalize_user({}, sec_uid=sec)
-    if not user.get("sec_uid"):
-        user["sec_uid"] = sec
-    return {
-        "user": user,
-        "items": items,
-        "cursor": _as_int(posts.get("cursor"), 0),
-        "has_more": bool(posts.get("has_more")),
     }
 
 

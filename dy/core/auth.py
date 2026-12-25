@@ -8,7 +8,6 @@ import hmac
 import os
 import secrets
 import threading
-import time
 
 from . import db
 
