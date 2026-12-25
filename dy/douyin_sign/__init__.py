@@ -11,11 +11,13 @@ from .signer import (
     build_bookmarks_params,
     build_profile_other_params,
     build_posts_params,
+    build_detail_params,
     sign_query,
     request_likes,
     request_bookmarks,
     request_profile_other,
     request_posts,
+    request_detail,
 )
 
 __all__ = [
@@ -25,9 +27,11 @@ __all__ = [
     "build_bookmarks_params",
     "build_profile_other_params",
     "build_posts_params",
+    "build_detail_params",
     "sign_query",
     "request_likes",
     "request_bookmarks",
     "request_profile_other",
     "request_posts",
+    "request_detail",
 ]

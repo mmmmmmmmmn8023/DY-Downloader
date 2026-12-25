@@ -25,11 +25,13 @@ __all__ = [
     "build_bookmarks_params",
     "build_profile_other_params",
     "build_posts_params",
+    "build_detail_params",
     "sign_query",
     "request_likes",
     "request_bookmarks",
     "request_profile_other",
     "request_posts",
+    "request_detail",
 ]
 
 # 与 Evil0ctal 原生签名默认身份保持一致（Mac Chrome 146 + MacIntel 几何）。
@@ -45,6 +47,7 @@ _LIKES_API = "https://www.douyin.com/aweme/v1/web/aweme/favorite/"
 _BOOKMARKS_API = "https://www.douyin.com/aweme/v1/web/aweme/listcollection/"
 _PROFILE_OTHER_API = "https://www.douyin.com/aweme/v1/web/user/profile/other/"
 _POSTS_API = "https://www.douyin.com/aweme/v1/web/aweme/post/"
+_DETAIL_API = "https://www.douyin.com/aweme/v1/web/aweme/detail/"
 
 
 def _fake_ms_token():
@@ -144,6 +147,15 @@ def build_posts_params(sec_uid, cursor=0, count=18):
         "count": str(max(1, min(50, int(count or 18)))),
         "publish_video_strategy_type": "2",
         "from_user_page": "1",
+    })
+    return params
+
+
+def build_detail_params(aweme_id):
+    params = _base_params()
+    params.update({
+        "aweme_id": str(aweme_id or "").strip(),
+        "dyn_server_params": "{}",
     })
     return params
 
@@ -295,3 +307,18 @@ def request_posts(sec_uid, cursor=0, count=18, *, cookie, timeout=25,
     return _get_signed(_POSTS_API, build_posts_params(sec_uid, cursor, count),
                        sec_uid, cookie=cookie, timeout=timeout,
                        proxy=proxy, verify=verify)
+
+
+def request_detail(aweme_id, *, cookie, timeout=25, proxy=None, verify=True):
+    """请求单个作品详情；返回 (http_status, json_dict_or_None, text_snippet)。"""
+    aid = str(aweme_id or "").strip()
+    params = build_detail_params(aid)
+    signed_query, extra = sign_query(params, cookie=cookie)
+    headers = _headers(
+        cookie,
+        referer="https://www.douyin.com/video/%s" % urllib.parse.quote(aid, safe=""),
+        extra=extra,
+    )
+    resp = _send("GET", _DETAIL_API + "?" + signed_query, headers,
+                 timeout=timeout, proxy=proxy, verify=verify)
+    return _parse_response(resp)

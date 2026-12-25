@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
-"""抖音请求客户端（Phase 1：分享页解析，无 Cookie）。"""
+"""抖音请求客户端：优先签名详情接口，失败回退分享页解析。"""
 from __future__ import annotations
 
+import logging
 import threading
 import time
 
@@ -9,6 +10,8 @@ from curl_cffi import requests as cffi_requests
 
 from . import links
 from .parser import ParseError, parse_share_html
+
+_logger = logging.getLogger("dydl.client")
 
 UA = ("Mozilla/5.0 (Linux; Android 10; Pixel 4) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
@@ -81,11 +84,59 @@ class DouyinClient:
                     pass
         return url, parse_share_html(html, aweme_id=aweme_id, request_url=url)
 
+    def _fetch_detail_api(self, aweme_id):
+        """用登录 Cookie 的签名详情接口解析作品；返回统一 item。"""
+        from .douyin_sign.signer import request_detail
+        from .webclient import normalize_item
+
+        status, data, _snippet = request_detail(
+            aweme_id, cookie=self.cookie, timeout=self.timeout,
+            proxy=self.proxy or None, verify=self.verify_tls)
+        if status in (412, 429):
+            _note_rate_limit(60)
+            raise RuntimeError("详情接口触发限流（HTTP %s）" % status)
+        if status != 200:
+            raise RuntimeError("详情接口请求失败（HTTP %s）" % status)
+        if not isinstance(data, dict):
+            raise RuntimeError("详情接口返回非 JSON 数据")
+        code = data.get("status_code")
+        if code not in (0, None):
+            msg = str(data.get("status_msg") or "").strip()
+            if code == 8 or "未登录" in msg:
+                raise RuntimeError("Cookie 无效或已过期")
+            raise RuntimeError("详情接口返回 status_code=%s%s" % (
+                code, ("（%s）" % msg[:60]) if msg else ""))
+        detail = data.get("aweme_detail")
+        if not isinstance(detail, dict) or not detail:
+            raise RuntimeError("详情接口未返回作品数据")
+        item = normalize_item(detail)
+        got = str(item.get("aweme_id") or "").strip()
+        if got and got != str(aweme_id):
+            raise RuntimeError("详情接口返回作品 ID 不一致")
+        if not got:
+            item["aweme_id"] = str(aweme_id)
+        if item.get("kind") not in ("video", "image"):
+            raise ParseError("详情接口未返回可下载媒体", "no_media")
+        return item
+
     def fetch_item(self, aweme_id, hint=None, source_url=""):
-        """按作品 ID 获取详情；未知类型先试视频分享页，再试图文分享页。"""
+        """按作品 ID 获取详情；优先签名详情接口，失败回退分享页 HTML。"""
         aid = str(aweme_id or "").strip()
         if not aid:
             raise ValueError("缺少作品 ID")
+        detail_err = None
+        if self.cookie:
+            try:
+                item = self._fetch_detail_api(aid)
+                item["source_url"] = (source_url or item.get("share_url")
+                                      or "https://www.iesdouyin.com/share/video/%s/" % aid)
+                item["final_url"] = item["source_url"]
+                _logger.debug("作品 %s 使用详情接口解析成功", aid)
+                return item
+            except Exception as e:
+                detail_err = e
+                _logger.warning("作品 %s 详情接口解析失败，回退分享页：%s",
+                                aid, str(e)[:160])
         kinds = [hint] if hint in ("video", "image") else ["video", "image"]
         last = None
         for kind in kinds:
@@ -102,6 +153,8 @@ class DouyinClient:
                 break
         if isinstance(last, ParseError):
             raise RuntimeError(str(last))
+        if last is None and detail_err is not None:
+            raise RuntimeError(str(detail_err))
         raise RuntimeError(str(last) if last else "获取作品失败")
 
 
