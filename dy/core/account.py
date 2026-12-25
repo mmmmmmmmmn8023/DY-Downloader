@@ -23,7 +23,7 @@ def get_account_name(cfg=None, force=False):
         return _CACHE["name"]
     name = ""
     try:
-        from . import webclient
+        from ..douyin import webclient
         info = webclient.self_info(force=force)
         if isinstance(info, dict) and info.get("logged_in"):
             prof = info.get("profile") or {}

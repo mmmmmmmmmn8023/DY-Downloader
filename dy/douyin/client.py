@@ -8,7 +8,8 @@ import time
 
 from curl_cffi import requests as cffi_requests
 
-from . import item_cache, links
+from ..core import item_cache
+from . import links
 from .parser import ParseError, parse_share_html
 
 _logger = logging.getLogger("dydl.client")
@@ -86,7 +87,7 @@ class DouyinClient:
 
     def _fetch_detail_api(self, aweme_id):
         """用登录 Cookie 的签名详情接口解析作品；返回统一 item。"""
-        from .douyin_sign.signer import request_detail
+        from .sign.signer import request_detail
         from .webclient import normalize_item
 
         status, data, _snippet = request_detail(

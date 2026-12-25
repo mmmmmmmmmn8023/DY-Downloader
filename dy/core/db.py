@@ -9,7 +9,7 @@ import sqlite3
 import threading
 import time
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DATA_DIR = os.path.abspath(os.environ.get("DY_DATA_DIR") or os.path.join(BASE_DIR, "data"))
 DB_PATH = os.path.join(DATA_DIR, "dydl.db")
 _LOCK = threading.RLock()

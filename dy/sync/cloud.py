@@ -39,10 +39,10 @@ import threading
 import time
 import uuid
 
-from . import db  # 同步配置读写全部走 db 存储层（sync_config 表）
+from ..core import db  # 同步配置读写全部走 db 存储层（sync_config 表）
 
-# 程序根目录：用于日志/凭据的默认位置（与 dy/db.py 的 BASE_DIR 一致）
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# 程序根目录：用于日志/凭据的默认位置（与 dy/core/db.py 的 BASE_DIR 一致）
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 # blblbdy 是本项目自带的百度网盘客户端（见 blblbdy.py），已彻底取代 bypy：
 # 项目不再依赖 bypy 这个第三方包，也不再以子进程方式调用它。

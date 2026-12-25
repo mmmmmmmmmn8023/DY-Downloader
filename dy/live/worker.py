@@ -7,7 +7,7 @@ stdout:
     成功 {"ok": true, "stream_url": "...", "title": "...", "author": "...", "room_id": "..."}
     失败 {"ok": false, "error": "..."}
 
-由 dy/live.py 通过 browser python（Playwright 环境）启动；只向 stdout 输出单个 JSON。
+由 dy/live/manager.py 通过 browser python（Playwright 环境）启动；只向 stdout 输出单个 JSON。
 拿到流地址后尽快输出，不调用 browser.close()（Playwright 关闭浏览器可能很慢），
 直接 os._exit(0)，由父进程 killpg 清理整个进程组。
 """

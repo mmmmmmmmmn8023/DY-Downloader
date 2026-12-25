@@ -12,11 +12,11 @@ from concurrent.futures import ThreadPoolExecutor
 
 from curl_cffi import requests as cffi_requests
 
-from . import account, db, author_dir as author_dir_mod
-from .client import UA, resolve_text
-from .util import render_template, safe_join, sanitize_filename
+from ..core import account, db, author_dir as author_dir_mod
+from ..core.util import render_template, safe_join, sanitize_filename
+from ..douyin.client import UA, resolve_text
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DATA_DIR = os.path.abspath(os.environ.get("DY_DATA_DIR") or os.path.join(BASE_DIR, "data"))
 DOWNLOAD_DIR = os.path.abspath(os.environ.get("DY_DOWNLOAD_DIR") or os.path.join(BASE_DIR, "downloads"))
 MIN_FREE_BYTES = 200 * 1024 * 1024
@@ -650,7 +650,7 @@ class DownloadManager:
         if aid:
             return aid
         try:
-            from .links import parse_target
+            from ..douyin.links import parse_target
             tgt = parse_target(task.get("source_url") or "")
             return str((tgt or {}).get("aweme_id") or "").strip()
         except Exception:
@@ -862,7 +862,7 @@ class DownloadManager:
             pass
         if sec:
             try:
-                from . import webclient
+                from ..douyin import webclient
                 prof = webclient.fetch_user_profile(sec)
                 u = str((prof or {}).get("uid") or "").strip()
                 if u:

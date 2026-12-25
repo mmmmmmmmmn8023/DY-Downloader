@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """抖音直播录制管理：解析直播间、ffmpeg 录制、会话状态（主进程，不依赖 Playwright）。
 
-直播取流由子进程 dy/live_worker.py 完成（使用浏览器 Python 环境），本模块通过
+直播取流由子进程 dy/live/worker.py 完成（使用浏览器 Python 环境），本模块通过
 subprocess 调用它，并用 ffmpeg 录制 FLV，最后重命名 .part 为最终文件。
 
 会话字段（status() 返回）：
@@ -29,13 +29,10 @@ import time
 import urllib.parse
 import uuid
 
-try:
-    from .util import date_str, sanitize_filename
-except ImportError:  # pragma: no cover - 兼容直接运行
-    from util import date_str, sanitize_filename
+from ..core.util import date_str, sanitize_filename
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-WORKER_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "live_worker.py")
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+WORKER_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "worker.py")
 DEFAULT_DOWNLOAD_DIR = os.path.join(BASE_DIR, "downloads")
 
 MAX_CONCURRENT = 3

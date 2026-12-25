@@ -13,15 +13,15 @@ import time
 
 from curl_cffi import requests as cffi_requests
 
-from . import db, item_cache
+from ..core import db, item_cache
 from .cooperation import parse_cooperation
-from .douyin_sign import (
+from .sign import (
     request_likes, request_bookmarks, request_profile_other, request_posts,
 )
 from .parser import _clean_title, _media_allowed
 from .user import normalize_user
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 WORKER_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "browser_worker.py")
 MAX_COOKIE_LEN = 16384
 WORKER_TIMEOUT = 90
@@ -477,7 +477,7 @@ def _video_urls(video):
 
 
 def normalize_item(raw):
-    """把抖音 feed 原始 aweme 对象规范化为与 dy.parser 输出兼容的作品 dict。"""
+    """把抖音 feed 原始 aweme 对象规范化为与 dy.douyin.parser 输出兼容的作品 dict。"""
     if not isinstance(raw, dict):
         raw = {}
     aweme_id = str(raw.get("aweme_id") or raw.get("id") or "").strip()
@@ -776,7 +776,7 @@ def fetch_user_profile(sec_uid, cookie=None, force=False):
     cached = _AUTHOR_PROFILE_CACHE.get(cache_key)
     if not force and cached and (time.time() - cached[0]) <= _AUTHOR_PROFILE_CACHE_TTL:
         try:
-            from . import author_dir
+            from ..core import author_dir
             author_dir.record_profile(cached[1])
         except Exception:
             pass
@@ -824,7 +824,7 @@ def fetch_user_profile(sec_uid, cookie=None, force=False):
         _AUTHOR_PROFILE_CACHE.clear()
     _AUTHOR_PROFILE_CACHE[cache_key] = (time.time(), dict(user))
     try:
-        from . import author_dir
+        from ..core import author_dir
         author_dir.record_profile(user)
     except Exception:
         pass

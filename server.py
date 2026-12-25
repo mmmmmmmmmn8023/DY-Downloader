@@ -46,20 +46,18 @@ def _load_dotenv():
 
 _load_dotenv()
 
-from dy import __version__, account as dy_account, auth, db
-from dy import item_cache, links as dy_links
-from dy.client import DouyinClient, resolve_text
-from dy.client import UA as DY_UA
-from dy.downloader import (
+from dy import __version__
+from dy.core import account as dy_account, auth, db, item_cache
+from dy.douyin import links as dy_links, user as dy_user, webclient as dy_webclient
+from dy.douyin.client import DouyinClient, resolve_text, UA as DY_UA
+from dy.douyin.parser import _media_allowed
+from dy.download.downloader import (
     DownloadManager, get_download_base, validate_download_dir,
 )
-from dy.parser import _media_allowed
-from dy import user as dy_user
-from dy import webclient as dy_webclient
-from dy.auto import AutoMonitor
-from dy.live import LiveManager, normalize_live_config, DEFAULT_LIVE_CONFIG
-from dy.sync import CloudSync
-from dy import sync as dy_sync
+from dy.auto.monitor import AutoMonitor
+from dy.live.manager import LiveManager, normalize_live_config, DEFAULT_LIVE_CONFIG
+from dy.sync.cloud import CloudSync
+from dy.sync import cloud as dy_sync
 from curl_cffi import requests as cffi_requests
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))

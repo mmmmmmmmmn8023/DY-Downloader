@@ -13,7 +13,8 @@ import urllib.parse
 import urllib.request
 from contextlib import contextmanager
 
-from . import db, webclient
+from ..core import db
+from ..douyin import webclient
 
 AUTO_CONFIG_KEY = "auto_config"
 AUTO_USERS_KEY = "auto_users"
