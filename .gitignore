@@ -24,6 +24,7 @@
 !/dy/cooperation.py
 !/dy/db.py
 !/dy/downloader.py
+!/dy/item_cache.py
 !/dy/live.py
 !/dy/live_worker.py
 !/dy/links.py

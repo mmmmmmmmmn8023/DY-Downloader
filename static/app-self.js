@@ -209,7 +209,7 @@ function selfCardHtml(it, source) {
   var actions = '';
   if (link) {
     actions = '<a class="btn-direct" href="' + escapeAttr(link) + '" target="_blank" rel="noopener">直达</a>' +
-      '<button class="btn-download" data-url="' + escapeAttr(link) + '" data-source="' + escapeAttr(source || '') + '" onclick="selfGoDownload(this.dataset.url, this.dataset.source)">下载</button>';
+      '<button class="btn-download" data-url="' + escapeAttr(link) + '" data-id="' + escapeAttr(id) + '" data-source="' + escapeAttr(source || '') + '" onclick="selfGoDownload(this.dataset.url, this.dataset.source, this.dataset.id)">下载</button>';
   }
   return '<div class="self-card" data-id="' + escapeAttr(id) + '">' +
     '<div class="sc-cover-wrap">' + imgHtml + '<span class="sc-duration">' + escapeHtml(badge) + '</span></div>' +
@@ -385,12 +385,12 @@ async function loadSelfPage(page) {
   }
 }
 
-async function selfGoDownload(url, source) {
+async function selfGoDownload(url, source, awemeId) {
   url = String(url || '').trim();
   if (!url) return;
   try {
     var d = await api('/api/download', {
-      method: 'POST', body: JSON.stringify({ url: url, force: false, source: source || '' })
+      method: 'POST', body: JSON.stringify({ url: url, force: false, source: source || '', aweme_id: String(awemeId || '') })
     });
     if (d && d.already_downloaded) { showToast('该作品已下载过', 'warn'); return; }
     if (d && d.already_active) { showToast('已有相同下载任务在进行', 'warn'); return; }

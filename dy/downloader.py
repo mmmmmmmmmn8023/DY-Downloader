@@ -786,7 +786,7 @@ class DownloadManager:
             except ExpiredMediaError:
                 # 媒体直链过期：重新解析一次再试
                 self._set(task_id, message="媒体链接过期，重新解析…", progress=5)
-                items2, errors2 = resolve_text(source_url, cfg, max_links=1)
+                items2, errors2 = resolve_text(source_url, cfg, max_links=1, fresh=True)
                 if not items2:
                     raise RuntimeError("媒体链接过期，重新解析失败：%s" % (errors2[0] if errors2 else ""))
                 item2 = items2[0]

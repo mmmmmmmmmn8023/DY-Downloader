@@ -252,7 +252,7 @@ async function _submitItem(it, force) {
   var url = itemUrl(it);
   if (!url) throw new Error('缺少原始链接');
   var d = await api('/api/download', {
-    method: 'POST', body: JSON.stringify({ url: url, force: !!force })
+    method: 'POST', body: JSON.stringify({ url: url, force: !!force, aweme_id: id })
   });
   if (d.already_downloaded) { downloadedSet.add(id); return 'already_downloaded'; }
   if (d.already_active) return 'already_active';

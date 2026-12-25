@@ -13,7 +13,7 @@ import time
 
 from curl_cffi import requests as cffi_requests
 
-from . import db
+from . import db, item_cache
 from .cooperation import parse_cooperation
 from .douyin_sign import (
     request_likes, request_bookmarks, request_profile_other, request_posts,
@@ -192,6 +192,7 @@ def clear_self_cache():
     _AUTHOR_PROFILE_CACHE.clear()
     _AUTHOR_POSTS_CACHE.clear()
     _USER_PAGE_CACHE.clear()
+    item_cache.clear()
     try:
         db.set_config_values({SELF_CACHE_KEY: None})
     except Exception:
@@ -555,7 +556,7 @@ def normalize_item(raw):
               or _first_url(author.get("avatar_larger"))
               or _first_url(author.get("avatar_medium")))
     coop = parse_cooperation(raw)
-    return {
+    result = {
         "aweme_id": aweme_id,
         "kind": kind,
         "title": title,
@@ -581,6 +582,12 @@ def normalize_item(raw):
         "co_creator_nums": coop["co_creator_nums"],
         "cooperation_tag": coop["cooperation_tag"],
     }
+    if aweme_id:
+        try:
+            item_cache.put(aweme_id, result)
+        except Exception:
+            pass
+    return result
 
 
 def _as_int(value, default=0):

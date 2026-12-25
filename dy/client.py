@@ -8,7 +8,7 @@ import time
 
 from curl_cffi import requests as cffi_requests
 
-from . import links
+from . import item_cache, links
 from .parser import ParseError, parse_share_html
 
 _logger = logging.getLogger("dydl.client")
@@ -117,13 +117,24 @@ class DouyinClient:
             item["aweme_id"] = str(aweme_id)
         if item.get("kind") not in ("video", "image"):
             raise ParseError("详情接口未返回可下载媒体", "no_media")
+        if not (item.get("video_urls") or item.get("images")):
+            raise ParseError("详情接口未返回可下载媒体", "no_media")
         return item
 
-    def fetch_item(self, aweme_id, hint=None, source_url=""):
-        """按作品 ID 获取详情；优先签名详情接口，失败回退分享页 HTML。"""
+    def fetch_item(self, aweme_id, hint=None, source_url="", fresh=False):
+        """按作品 ID 获取详情；优先复用短期缓存，否则签名详情接口，失败回退分享页。"""
         aid = str(aweme_id or "").strip()
         if not aid:
             raise ValueError("缺少作品 ID")
+        if not fresh:
+            cached = item_cache.get(aid)
+            if cached and (cached.get("video_urls") or cached.get("images")):
+                cached["source_url"] = (source_url or cached.get("source_url")
+                                        or cached.get("share_url")
+                                        or "https://www.iesdouyin.com/share/video/%s/" % aid)
+                cached["final_url"] = cached["source_url"]
+                _logger.debug("作品 %s 使用解析缓存", aid)
+                return cached
         detail_err = None
         if self.cookie:
             try:
@@ -131,6 +142,7 @@ class DouyinClient:
                 item["source_url"] = (source_url or item.get("share_url")
                                       or "https://www.iesdouyin.com/share/video/%s/" % aid)
                 item["final_url"] = item["source_url"]
+                item_cache.put(aid, item)
                 _logger.debug("作品 %s 使用详情接口解析成功", aid)
                 return item
             except Exception as e:
@@ -144,6 +156,7 @@ class DouyinClient:
                 url, item = self._fetch_share_html(aid, kind)
                 item["source_url"] = source_url or url
                 item["final_url"] = source_url or url
+                item_cache.put(aid, item)
                 return item
             except ParseError as e:
                 last = e
@@ -158,7 +171,7 @@ class DouyinClient:
         raise RuntimeError(str(last) if last else "获取作品失败")
 
 
-def resolve_text(text, cfg=None, max_links=5):
+def resolve_text(text, cfg=None, max_links=5, fresh=False):
     """解析粘贴文本中的多个抖音链接 -> ({items, errors})。"""
     cfg = dict(cfg or {})
     proxy = str(cfg.get("proxy") or "").strip()
@@ -176,7 +189,9 @@ def resolve_text(text, cfg=None, max_links=5):
                 continue
             seen.add(aid)
             try:
-                item = client.fetch_item(aid, hint=t.get("hint"), source_url=t.get("url") or t.get("final_url"))
+                item = client.fetch_item(aid, hint=t.get("hint"),
+                                         source_url=t.get("url") or t.get("final_url"),
+                                         fresh=fresh)
                 items.append(item)
             except Exception as e:
                 errors.append("作品 %s 解析失败：%s" % (aid, str(e)[:140]))

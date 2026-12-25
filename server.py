@@ -47,6 +47,7 @@ def _load_dotenv():
 _load_dotenv()
 
 from dy import __version__, account as dy_account, auth, db
+from dy import item_cache, links as dy_links
 from dy.client import DouyinClient, resolve_text
 from dy.client import UA as DY_UA
 from dy.downloader import (
@@ -1057,12 +1058,28 @@ def api_download(h, data):
         h._error("缺少链接", 400)
         return
     cfg = db.get_config()
-    items, errors = resolve_text(raw, cfg, max_links=1)
-    if not items:
-        h._error(errors[0] if errors else "作品解析失败", 400)
-        return
-    item = items[0]
-    aid = str(item.get("aweme_id") or "")
+    hint_aid = str(data.get("aweme_id") or "").strip()
+    item = None
+    if hint_aid and re.fullmatch(r"\d{15,25}", hint_aid):
+        use_hint = True
+        try:
+            tgt = dy_links.parse_target(raw)
+            if tgt and tgt.get("aweme_id") and str(tgt.get("aweme_id")) != hint_aid:
+                use_hint = False
+        except Exception:
+            pass
+        if use_hint:
+            cached = item_cache.get(hint_aid)
+            if (cached and str(cached.get("aweme_id") or "") == hint_aid
+                    and (cached.get("video_urls") or cached.get("images"))):
+                item = cached
+    if item is None:
+        items, errors = resolve_text(raw, cfg, max_links=1)
+        if not items:
+            h._error(errors[0] if errors else "作品解析失败", 400)
+            return
+        item = items[0]
+    aid = str(item.get("aweme_id") or hint_aid or "")
     if not aid:
         h._error("作品 ID 解析失败", 400)
         return
