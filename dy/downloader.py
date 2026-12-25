@@ -563,14 +563,40 @@ class DownloadManager:
                     removed += 1
         return removed
 
+    def _task_aweme_id(self, task):
+        """尽量从任务字段或源链接提取 aweme_id（不联网，仅解析 URL）。"""
+        aid = str(task.get("aweme_id") or "").strip()
+        if aid:
+            return aid
+        try:
+            from .links import parse_target
+            tgt = parse_target(task.get("source_url") or "")
+            return str((tgt or {}).get("aweme_id") or "").strip()
+        except Exception:
+            return ""
+
     def retry(self, task_id):
+        """重试已结束任务；返回 (task, reason)，reason 为空表示已提交。"""
         t = self._get(task_id)
         if not t or not t.get("source_url"):
-            return None
+            return None, "任务不存在或无法重试"
         if t.get("status") in ("queued", "downloading"):
-            return self.public_task(task_id)
-        return self.submit(t["source_url"], None, restored=True,
-                            source=t.get("source") or "")
+            return self.public_task(task_id), ""
+        aid = self._task_aweme_id(t)
+        if aid:
+            try:
+                if db.history_get(aid):
+                    return None, "该作品已下载过，无需重试"
+            except Exception:
+                pass
+            try:
+                if self.find_active(aid):
+                    return None, "该作品正在下载中，请稍候"
+            except Exception:
+                pass
+        task = self.submit(t["source_url"], None, restored=True,
+                           source=t.get("source") or "", aweme_id=aid)
+        return task, ""
 
     def restore_pending(self):
         rows = db.queue_load()

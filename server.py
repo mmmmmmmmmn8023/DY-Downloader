@@ -1095,9 +1095,13 @@ def api_retry(h, data):
     if not tid:
         h._error("缺少 task_id", 400)
         return
-    task = MANAGER.retry(tid) if MANAGER is not None else None
+    if MANAGER is None:
+        h._error("下载管理器未初始化", 503)
+        return
+    task, reason = MANAGER.retry(tid)
     if not task:
-        h._error("任务不存在或无法重试", 404)
+        h._error(reason or "任务不存在或无法重试",
+                 404 if reason == "任务不存在或无法重试" else 409)
         return
     h._json({"ok": True, "task": task})
 

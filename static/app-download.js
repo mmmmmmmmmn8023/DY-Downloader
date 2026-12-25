@@ -62,7 +62,7 @@ function _dlItemHtml(t) {
   if (st === 'queued' || st === 'downloading') {
     action = '<button class="dl-btn cancel" title="取消" data-id="' + escapeAttr(t.task_id) + '" onclick="cancelTask(this.dataset.id)"><svg class="i"><use href="#ic-x"/></svg></button>';
   } else if (st === 'error' || st === 'cancelled') {
-    action = '<button class="dl-btn retry" title="重试" data-id="' + escapeAttr(t.task_id) + '" onclick="retryTask(this.dataset.id)"><svg class="i"><use href="#ic-refresh"/></svg></button>';
+    action = '<button class="dl-btn retry" title="重试" data-id="' + escapeAttr(t.task_id) + '" onclick="retryTask(this)"><svg class="i"><use href="#ic-refresh"/></svg></button>';
   }
   var errHtml = '';
   if (st === 'error') {
@@ -216,12 +216,23 @@ async function cancelTask(taskId) {
   }
 }
 
-async function retryTask(taskId) {
+async function retryTask(btn) {
+  var taskId = (btn && btn.dataset ? btn.dataset.id : '') || (typeof btn === 'string' ? btn : '');
+  if (!taskId) return;
+  if (btn && btn.dataset) {
+    if (btn.dataset.retrying === '1') return;
+    btn.dataset.retrying = '1';
+    btn.disabled = true;
+  }
   try {
     await api('/api/retry', { method: 'POST', body: JSON.stringify({ task_id: taskId }) });
     kickStatusPoll();
   } catch (e) {
     showToast(e.message || '重试失败', 'err');
+    if (btn && btn.dataset) {
+      btn.dataset.retrying = '';
+      btn.disabled = false;
+    }
   }
 }
 
