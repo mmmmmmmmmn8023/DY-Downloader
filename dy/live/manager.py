@@ -34,6 +34,8 @@ from ..core.util import date_str, sanitize_filename
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 WORKER_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "worker.py")
 DEFAULT_DOWNLOAD_DIR = os.path.join(BASE_DIR, "downloads")
+_FFMPEG_DIR = os.path.join(BASE_DIR, "ffmpeg")
+_FFMPEG_PATH = os.path.join(_FFMPEG_DIR, "ffmpeg.exe")
 
 MAX_CONCURRENT = 3
 MAX_SESSIONS = 20
@@ -43,6 +45,29 @@ RESOLVE_TIMEOUT_SECONDS = 40.0  # 取流子进程超时
 STOP_ERROR_LIMIT = 300
 
 _LIVE_URL_RE = re.compile(r"^/(\d+)/?$")
+
+
+def _is_runnable(path):
+    """文件存在且当前平台可以执行（Windows 看扩展名，POSIX 看可执行位）。"""
+    if not path or not os.path.isfile(path):
+        return False
+    if os.name == "nt":
+        return path.lower().endswith((".exe", ".bat", ".cmd"))
+    return os.access(path, os.X_OK)
+
+
+def find_ffmpeg():
+    """查找 ffmpeg：DY_FFMPEG → 项目 ffmpeg/ffmpeg.exe → 项目 ffmpeg/ffmpeg → PATH。"""
+    for p in (
+        (os.environ.get("DY_FFMPEG") or "").strip(),
+        _FFMPEG_PATH,
+        os.path.join(_FFMPEG_DIR, "ffmpeg"),
+        os.path.join(_FFMPEG_DIR, "ffmpeg-static"),
+    ):
+        if _is_runnable(p):
+            return p
+    return shutil.which("ffmpeg") or None
+
 
 DEFAULT_LIVE_CONFIG = {
     "live_record_enabled": False,
@@ -315,7 +340,7 @@ class LiveManager:
         if ffmpeg:
             ff = ffmpeg
         else:
-            ff = (os.environ.get("DY_FFMPEG") or "").strip() or "ffmpeg"
+            ff = find_ffmpeg() or "ffmpeg"
         self.ffmpeg = ff
         self._resolver = resolver or resolve_live_stream
         self._config_getter = config_getter

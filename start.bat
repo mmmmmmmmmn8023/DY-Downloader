@@ -17,7 +17,7 @@ set "OPEN_PORT=%DY_PORT%"
 if not defined OPEN_PORT set "OPEN_PORT=8010"
 
 if not exist "%VENV_PY%" (
-    echo [1/3] Creating virtual environment...
+    echo [1/4] Creating virtual environment...
 
     set "PYTHON="
 
@@ -85,10 +85,10 @@ if not exist "%VENV_PY%" (
         exit /b 1
     )
 ) else (
-    echo [1/3] 虚拟环境已存在。
+    echo [1/4] 虚拟环境已存在。
 )
 
-echo [2/3] 安装依赖...
+echo [2/4] 安装依赖...
 REM 依赖已装且 requirements.txt 没变时跳过，避免每次启动都 pip 联网检查。
 REM 判断依据：.venv 里有「依赖装好」标记，且标记内容 == requirements.txt 内容。
 set "REQ_STAMP=.venv\.deps_ok"
@@ -119,7 +119,21 @@ if "!NEED_INSTALL!"=="1" (
     echo   依赖已是最新，跳过安装。
 )
 
-echo [3/3] 启动服务...
+REM 直播取流依赖 Playwright Chromium；首次安装或浏览器缺失时自动下载
+set "PW_STAMP=.venv\.playwright_ok"
+if not exist "%PW_STAMP%" (
+    echo [3/4] 安装 Playwright Chromium（直播录制依赖，首次可能需要几分钟）...
+    "%VENV_PY%" -m playwright install chromium
+    if errorlevel 1 (
+        echo [WARN] Playwright Chromium 安装失败，直播录制将不可用；其他功能不受影响。
+    ) else (
+        echo ok> "%PW_STAMP%"
+    )
+) else (
+    echo   Playwright Chromium 已安装。
+)
+
+echo [4/4] 启动服务...
 REM 启动前检查端口是否已被占用，给个清晰提示而不是让 server.py 报一堆栈。
 netstat -ano 2>nul | findstr /r /c:":%OPEN_PORT% .*LISTENING" >nul 2>&1
 if not errorlevel 1 (

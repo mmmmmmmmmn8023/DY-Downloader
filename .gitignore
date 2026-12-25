@@ -9,6 +9,8 @@
 !/requirements.txt
 !/start.bat
 !/LICENSE
+!/ffmpeg/
+!/ffmpeg/ffmpeg.exe
 !/dy/
 !/static/
 !/.github/

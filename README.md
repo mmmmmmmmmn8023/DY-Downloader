@@ -11,14 +11,15 @@
 
 | 版本 | 说明 | 打包内容 |
 |---|---|---|
-| **服务器版** | Linux 部署，监听 `127.0.0.1:8010` + Nginx 反代 | 纯净代码（无 `start.bat`）|
-| **本地版** | Windows 单机，双击 `start.bat` 一键启动 | 代码 + `start.bat` |
+| **服务器版** | Linux 部署，监听 `127.0.0.1:8010` + Nginx 反代 | 纯净代码（无 `start.bat` / `ffmpeg`）|
+| **本地版** | Windows 单机，双击 `start.bat` 一键启动 | 代码 + `start.bat` + `ffmpeg/ffmpeg.exe` |
 
 GitHub Releases 每个版本号附带两个压缩包：`douyin-downloader-server-*.zip`（服务器版）、
 `douyin-downloader-local-*.zip`（本地版），以及 `SHA256SUMS` 校验和。
 
-> 本地版不内置 `ffmpeg.exe`；直播录制需要系统 PATH 中有 `ffmpeg`，或设置 `DY_FFMPEG`。
-> 直播取流需要可用的 Playwright 环境。
+> 普通下载/自动监控/网盘同步**不需要** ffmpeg 和 Playwright。直播录制需要 ffmpeg 与 Playwright 取流：
+> 本地版已内置 `ffmpeg.exe`，Playwright Chromium 由 `start.bat` 首次启动时自动安装；
+> 服务器版需要系统安装 ffmpeg，并执行一次 `python -m playwright install chromium`。
 
 ## 部署
 
@@ -40,7 +41,12 @@ DY_LOG_DIR=/www/wwwroot/dy-downloader/logs \
 /www/server/pyporject_evn/dy-downloader/bin/python -u server.py
 ```
 
-直播录制依赖系统 **ffmpeg**（`apt install ffmpeg`）。
+普通下载/自动监控/网盘同步不需要 ffmpeg；直播录制需要系统 **ffmpeg**（`apt install ffmpeg`），
+并执行一次 Playwright 浏览器安装：
+
+```bash
+/www/server/pyporject_evn/dy-downloader/bin/python -m playwright install chromium
+```
 
 > **注意：本程序不是 WSGI 应用**，`server.py` 用 `ThreadingHTTPServer` 自己监听端口，
 > 不要用 gunicorn/uwsgi 的 `server:app` 拉起。面板项目请用 `command` 类型。
@@ -75,7 +81,7 @@ location / {
 | `DY_DATA_DIR` | 数据库与缓存目录 |
 | `DY_DOWNLOAD_DIR` | 下载落盘目录 |
 | `DY_LOG_DIR` | 日志目录 |
-| `DY_FFMPEG` | 指定 ffmpeg 路径 |
+| `DY_FFMPEG` | 指定 ffmpeg 路径；未指定时依次查找项目 `ffmpeg/ffmpeg.exe`、`ffmpeg/ffmpeg`、系统 PATH |
 | `DY_BROWSER_PYTHON` / `DY_BROWSER_PATH` | 直播取流子进程使用的 Python 与 Playwright 浏览器目录 |
 | `DY_BAIDU_KEY` / `DY_BAIDU_SECRET` | 百度网盘应用凭据（也可放 `<数据目录>/.baidu_app.json`） |
 | `DY_ALLOW_ANY_DOWNLOAD_DIR` | `1` 时允许下载目录指向项目外 |
@@ -88,8 +94,11 @@ location / {
 ### 本地版（Windows）
 
 解压 `douyin-downloader-local-*.zip`，双击 `start.bat`。脚本自动查找/安装 Python 3.10+、
-创建 `.venv`、安装依赖并启动，默认监听 `127.0.0.1:8010`，无需反代与鉴权。
-端口可用 `set DY_PORT=8080` 覆盖。
+创建 `.venv`、安装依赖（含 Playwright）、首次安装 Playwright Chromium 并启动，
+默认监听 `127.0.0.1:8010`，无需反代与鉴权。端口可用 `set DY_PORT=8080` 覆盖。
+
+本地版压缩包内置 `ffmpeg/ffmpeg.exe`；直播录制会自动使用它，无需系统 PATH 中另装 ffmpeg。
+如果 Playwright Chromium 安装失败（网络原因），普通功能仍可用，直播录制会提示取流失败。
 
 ## 配置
 
@@ -213,6 +222,8 @@ Cookie 只保存在数据库配置中，接口不会明文返回。
 - 自动：监控列表逐作者「录播」开关，系统每 90 秒独立检测开播；下播自动停
 - 取流使用 `dy/live/worker.py`（Playwright 无头浏览器）获取流地址，再由 ffmpeg 直录 `.flv`（不转码）
 - POSIX 下 ffmpeg 通过 `ionice -c2 -n7 nice -n 10` 降低 CPU/IO 优先级
+- 本地版自带 `ffmpeg/ffmpeg.exe`；服务器版使用系统 ffmpeg；也可用 `DY_FFMPEG` 指定路径
+- Playwright Chromium 由本地版 `start.bat` 首次自动安装；服务器版需手动执行 `python -m playwright install chromium`
 - 保存目录：`下载根目录/<抖音账号昵称>/录播/<主播昵称>/`
 
 ## 网盘同步
@@ -269,8 +280,8 @@ Cookie 只保存在数据库配置中，接口不会明文返回。
 | `作品不存在或已被删除` / 分享页暂不支持 | 永久失败，自动监控会阻塞该作品；可手动下载或清除失败记录 |
 | `该作品已下载过，无需重试` | 重试保护命中；需要重新下载请走手动下载入口 |
 | `媒体地址失效（HTTP 403/404/410）` | 媒体直链过期；下载器会自动重新解析一次 |
-| `ffmpeg` 相关错误 | 直播录制需安装 ffmpeg 或设置 `DY_FFMPEG` |
-| 直播取流失败 | 检查 Playwright 环境与 `DY_BROWSER_PYTHON` / `DY_BROWSER_PATH` |
+| `ffmpeg` 相关错误 | 直播录制需要 ffmpeg；本地版用内置 `ffmpeg/ffmpeg.exe`，服务器版 `apt install ffmpeg` 或设置 `DY_FFMPEG` |
+| 直播取流失败 / `playwright install` | 本地版重新运行 `start.bat` 安装 Chromium；服务器版执行 `python -m playwright install chromium` |
 | 默认密码失效 | 修改 `DY_PASSWORD` 后首次初始化，或按上文重置密码 |
 
 **备份数据**：保留 `downloads/`、`data/`、`logs/`（配置与历史在 `data/`）。
@@ -291,6 +302,7 @@ Cookie 只保存在数据库配置中，接口不会明文返回。
 ```text
 server.py              入口：HTTP 服务、配置、下载调度、鉴权、备份与静态资源
 start.bat              Windows 本地一键启动脚本
+ffmpeg/ffmpeg.exe      本地版内置 ffmpeg（服务器版打包时排除）
 dy/
 ├── core/              基础层：数据库、鉴权、工具、账号/作者目录、解析缓存
 │   ├── db.py          SQLite 存储层（历史 / 配置 / 任务 / 同步状态）
