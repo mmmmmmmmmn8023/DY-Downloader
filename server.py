@@ -1068,16 +1068,17 @@ def api_download(h, data):
         return
     source = str(data.get("source") or "").strip()
     force = _coerce_bool(data.get("force", False))
-    if not force:
-        existed = db.history_get(aid)
-        if existed:
-            h._json({"ok": True, "already_downloaded": True, "history": existed})
-            return
-    active = MANAGER.find_active(aid) if MANAGER is not None else None
-    if active:
-        h._json({"ok": True, "already_active": True, "task": active})
+    if MANAGER is None:
+        h._error("下载管理器未初始化", 503)
         return
-    task = MANAGER.submit(item.get("source_url") or raw, item, source=source)
+    task, status = MANAGER.submit_checked(
+        item.get("source_url") or raw, item, source=source, aweme_id=aid, force=force)
+    if status == "downloaded":
+        h._json({"ok": True, "already_downloaded": True, "history": db.history_get(aid)})
+        return
+    if status == "active":
+        h._json({"ok": True, "already_active": True, "task": task})
+        return
     h._json({"ok": True, "task": task, "item": item})
 
 
@@ -1098,7 +1099,9 @@ def api_retry(h, data):
     if MANAGER is None:
         h._error("下载管理器未初始化", 503)
         return
-    task, reason = MANAGER.retry(tid)
+    ctx = MANAGER.task_auto_context(tid)
+    on_done = _make_auto_on_done(ctx[0], ctx[1]) if ctx and ctx[0] else None
+    task, reason = MANAGER.retry(tid, on_done=on_done)
     if not task:
         h._error(reason or "任务不存在或无法重试",
                  404 if reason == "任务不存在或无法重试" else 409)
@@ -1429,27 +1432,31 @@ def api_auto_log_clear(h, data):
     h._json({"ok": True})
 
 
-def _auto_submit_entry(url, entry):
-    """自动监控提交器：带元数据入队，失败回调交回 AutoMonitor 处理重试/冷却。"""
-    if MANAGER is None:
-        raise RuntimeError("下载管理器未初始化")
-    entry = entry or {}
-    sec = str(entry.get("sec_uid") or "")
-    aid = str(entry.get("aweme_id") or "")
-    if aid:
-        if db.history_get(aid):
-            return {"skipped": "downloaded"}
-        if MANAGER.find_active(aid):
-            return {"skipped": "active"}
-
+def _make_auto_on_done(sec, aid):
     def _on_done(task_id, status, message=""):
         try:
             if AUTO is not None:
                 AUTO.on_task_done(sec, aid, status == "done", status, message or "")
         except Exception:
             pass
+    return _on_done
 
-    return MANAGER.submit(url, None, source="auto", on_done=_on_done, aweme_id=aid)
+
+def _auto_submit_entry(url, entry):
+    """自动监控提交器：带完整作品数据入队，回调交回 AutoMonitor 处理重试/冷却。"""
+    if MANAGER is None:
+        raise RuntimeError("下载管理器未初始化")
+    entry = dict(entry or {})
+    sec = str(entry.get("monitor_sec_uid") or entry.get("sec_uid") or "")
+    aid = str(entry.get("aweme_id") or "")
+    if not sec or not aid:
+        raise RuntimeError("自动监控任务缺少用户或作品标识")
+    task, status = MANAGER.submit_checked(
+        url, entry, source="auto", on_done=_make_auto_on_done(sec, aid),
+        aweme_id=aid, monitor_sec_uid=sec)
+    if status in ("downloaded", "active"):
+        return {"skipped": status}
+    return task
 
 
 # ==================== 百度网盘同步 ====================
@@ -2046,7 +2053,7 @@ def main():
     except OSError as e:
         _logger.error("无法监听 %s:%s：%s", host, port, e)
         raise SystemExit(1)
-    restored = MANAGER.restore_pending()
+    restored = MANAGER.restore_pending(on_done_factory=_make_auto_on_done)
     try:
         AUTO.start()
     except Exception as e:

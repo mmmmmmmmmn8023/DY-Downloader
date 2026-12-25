@@ -788,6 +788,14 @@ class AutoMonitor:
         aid = str(aweme_id or "").strip()
         if not sec or not aid:
             return
+        if str(status or "") == "cancelled":
+            # 用户主动取消：保持已见、不计入失败/风控冷却，避免自动监控立刻重新提交。
+            try:
+                _seen_mark(sec, aid, self._now())
+            except Exception:
+                pass
+            self._log("info", "自动下载已取消：作品 %s，保持已见不自动重下" % aid)
+            return
         try:
             _seen_unmark(sec, aid)
         except Exception:
@@ -915,15 +923,20 @@ class AutoMonitor:
                         if not source_url:
                             kind_path = "note" if it.get("kind") == "image" else "video"
                             source_url = "https://www.douyin.com/%s/%s" % (kind_path, aid)
-                        entry = {
-                            "sec_uid": sec_uid,
+                        # 自动监控用作者作品接口已返回完整归一化数据（含 video_urls/images/desc），
+                        # 传给下载器可直接下载，避免再次抓分享页触发风控；仅缺媒体字段时由下载器回退解析。
+                        entry = dict(it)
+                        entry.update({
+                            "sec_uid": str(it.get("sec_uid") or sec_uid),
+                            "monitor_sec_uid": sec_uid,
                             "aweme_id": aid,
+                            "author": author,
                             "nickname": author,
                             "title": title,
                             "source_url": source_url,
                             "kind": str(it.get("kind") or ""),
                             "cover": str(it.get("cover") or ""),
-                        }
+                        })
                         if self.submit_entry_fn is None and self.submit_fn is None:
                             msg = "未配置自动下载提交器"
                             errors.append(msg)

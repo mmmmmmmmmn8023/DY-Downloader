@@ -133,6 +133,10 @@ def _download_file(session, url, dest_tmp, cancel_ev, on_bytes=None, timeout=30,
                         pass
         if done <= 0:
             raise RuntimeError("下载内容为空")
+        # HTTP 200 不等于完整下载：已知 Content-Length 时校验落盘字节数，
+        # 避免连接中途断开却把残缺文件写成成功并进入历史/网盘。
+        if total > 0 and done != total:
+            raise RuntimeError("下载内容不完整（%d/%d）" % (done, total))
         return {"content_type": ctl, "size": done, "total": total}
     finally:
         if resp is not None:
@@ -440,12 +444,40 @@ class DownloadManager:
                     return dict(t)
         return None
 
+    @staticmethod
+    def _queue_payload(task, item):
+        """download_queue 落库负载：只保存恢复所需的最小元数据，不存媒体直链/图像列表。"""
+        payload = {"source": task.get("source") or ""}
+        aid = str(task.get("aweme_id") or "").strip()
+        if aid:
+            payload["aweme_id"] = aid
+        sec = str(task.get("monitor_sec_uid") or "").strip()
+        if sec:
+            payload["auto"] = {"sec_uid": sec}
+        if isinstance(item, dict) and item:
+            meta = {}
+            for key in ("aweme_id", "kind", "title", "author", "cover", "sec_uid",
+                        "author_uid", "author_unique_id", "publish_time",
+                        "duration_sec", "desc"):
+                if key in item and item.get(key) is not None:
+                    meta[key] = item.get(key)
+            if meta:
+                payload["item"] = meta
+        return payload
+
+    @staticmethod
+    def _item_has_media(item):
+        if not isinstance(item, dict):
+            return False
+        return bool(item.get("video_urls") or item.get("images"))
+
     def submit(self, source_url, item=None, restored=False, task_id=None, source="",
-               on_done=None, aweme_id=""):
+               on_done=None, aweme_id="", monitor_sec_uid=""):
         task_id = str(task_id or uuid.uuid4().hex[:12])
         now = time.time()
         item = item or {}
         src = normalize_source(source or item.get("_source") or "")
+        auto_sec = str(monitor_sec_uid or item.get("monitor_sec_uid") or "").strip()
         task = {
             "task_id": task_id,
             "source_url": str(source_url or ""),
@@ -463,6 +495,7 @@ class DownloadManager:
             "finished_at": 0,
             "restored": bool(restored),
             "source": src,
+            "monitor_sec_uid": auto_sec,
             "_item": item or None,
         }
         with self._lock:
@@ -472,9 +505,33 @@ class DownloadManager:
             self._cancel_events[task_id] = threading.Event()
             if callable(on_done):
                 self._done_callbacks[task_id] = on_done
-        db.queue_add(task_id, task["source_url"], {"source": src} if src else None)
+        db.queue_add(task_id, task["source_url"], self._queue_payload(task, item))
         self._executor.submit(self._run, task_id)
         return self.public_task(task_id)
+
+    def submit_checked(self, source_url, item=None, source="", on_done=None,
+                       aweme_id="", monitor_sec_uid="", force=False):
+        """原子地检查历史/活跃任务后入队，返回 (task, status)。
+
+        status: submitted / downloaded / active。检查与入队在同一把锁内完成，
+        避免手动下载、自动监控并发时同时通过检查产生重复任务。
+        """
+        item = item or {}
+        aid = str(aweme_id or item.get("aweme_id") or "").strip()
+        with self._lock:
+            if aid and not force:
+                try:
+                    if db.history_get(aid):
+                        return None, "downloaded"
+                except Exception:
+                    pass
+            if aid:
+                active = self.find_active(aid)
+                if active:
+                    return active, "active"
+            task = self.submit(source_url, item, source=source, on_done=on_done,
+                               aweme_id=aweme_id, monitor_sec_uid=monitor_sec_uid)
+            return task, "submitted"
 
     def public_task(self, task_id):
         t = self._get(task_id)
@@ -563,6 +620,29 @@ class DownloadManager:
                     removed += 1
         return removed
 
+    def _prune_finished(self, max_total=300, keep=150):
+        """任务表超过上限时淘汰最旧的已结束任务，避免长期运行内存持续增长。"""
+        with self._lock:
+            if len(self._tasks) <= max_total:
+                return 0
+            finished = [(tid, t) for tid, t in self._tasks.items()
+                        if t.get("status") in ("done", "error", "cancelled")]
+            finished.sort(key=lambda kv: (kv[1].get("finished_at")
+                                         or kv[1].get("created_at") or 0))
+            remove_n = max(0, len(finished) - keep)
+            for tid, _ in finished[:remove_n]:
+                self._tasks.pop(tid, None)
+                self._cancel_events.pop(tid, None)
+                self._done_callbacks.pop(tid, None)
+            return remove_n
+
+    def _drop_item(self, task_id):
+        """任务已开始解析/下载后释放 _item（可能含大量图片/视频 URL）。"""
+        with self._lock:
+            t = self._tasks.get(task_id)
+            if t is not None and t.get("_item"):
+                t["_item"] = None
+
     def _task_aweme_id(self, task):
         """尽量从任务字段或源链接提取 aweme_id（不联网，仅解析 URL）。"""
         aid = str(task.get("aweme_id") or "").strip()
@@ -575,41 +655,78 @@ class DownloadManager:
         except Exception:
             return ""
 
-    def retry(self, task_id):
-        """重试已结束任务；返回 (task, reason)，reason 为空表示已提交。"""
+    def task_auto_context(self, task_id):
+        """返回自动监控上下文 (sec_uid, aweme_id)；非自动任务返回 None。"""
         t = self._get(task_id)
-        if not t or not t.get("source_url"):
-            return None, "任务不存在或无法重试"
-        if t.get("status") in ("queued", "downloading"):
-            return self.public_task(task_id), ""
-        aid = self._task_aweme_id(t)
-        if aid:
-            try:
-                if db.history_get(aid):
-                    return None, "该作品已下载过，无需重试"
-            except Exception:
-                pass
-            try:
-                if self.find_active(aid):
-                    return None, "该作品正在下载中，请稍候"
-            except Exception:
-                pass
-        task = self.submit(t["source_url"], None, restored=True,
-                           source=t.get("source") or "", aweme_id=aid)
-        return task, ""
+        if not t:
+            return None
+        sec = str(t.get("monitor_sec_uid") or "").strip()
+        if not sec:
+            return None
+        return sec, self._task_aweme_id(t)
 
-    def restore_pending(self):
+    def retry(self, task_id, on_done=None):
+        """重试已结束任务；返回 (task, reason)，reason 为空表示已提交。"""
+        with self._lock:
+            t = self._get(task_id)
+            if not t or not t.get("source_url"):
+                return None, "任务不存在或无法重试"
+            if t.get("status") in ("queued", "downloading"):
+                return self.public_task(task_id), ""
+            aid = self._task_aweme_id(t)
+            if aid:
+                try:
+                    if db.history_get(aid):
+                        return None, "该作品已下载过，无需重试"
+                except Exception:
+                    pass
+                try:
+                    if self.find_active(aid):
+                        return None, "该作品正在下载中，请稍候"
+                except Exception:
+                    pass
+            auto_sec = str(t.get("monitor_sec_uid") or "").strip()
+            task = self.submit(t["source_url"], None, restored=True,
+                               source=t.get("source") or "", on_done=on_done,
+                               aweme_id=aid, monitor_sec_uid=auto_sec)
+            return task, ""
+
+    def restore_pending(self, on_done_factory=None):
         rows = db.queue_load()
         if not rows:
             return 0
+        restored = 0
         for r in rows:
             try:
                 payload = r.get("item") if isinstance(r.get("item"), dict) else {}
-                self.submit(r.get("source_url") or "", None, restored=True,
-                            task_id=r["task_id"], source=payload.get("source") or "")
+                meta = payload.get("item") if isinstance(payload.get("item"), dict) else {}
+                aid = str(payload.get("aweme_id") or meta.get("aweme_id") or "").strip()
+                auto = payload.get("auto") if isinstance(payload.get("auto"), dict) else {}
+                auto_sec = str(auto.get("sec_uid") or "").strip()
+                if aid:
+                    try:
+                        if db.history_get(aid):
+                            db.queue_remove(r["task_id"])
+                            self._log("info", "恢复任务跳过：作品 %s 已下载" % aid)
+                            continue
+                    except Exception:
+                        pass
+                item = dict(meta) if meta else None
+                if item is not None and aid and not item.get("aweme_id"):
+                    item["aweme_id"] = aid
+                on_done = None
+                if callable(on_done_factory) and auto_sec and aid:
+                    try:
+                        on_done = on_done_factory(auto_sec, aid)
+                    except Exception:
+                        on_done = None
+                self.submit(r.get("source_url") or "", item, restored=True,
+                            task_id=r["task_id"], source=payload.get("source") or "",
+                            on_done=on_done, aweme_id=aid, monitor_sec_uid=auto_sec)
+                restored += 1
             except Exception as e:
                 self._log("warn", "恢复任务 %s 失败：%s" % (r.get("task_id"), e))
-        return len(rows)
+        return restored
 
     # ---------------------------- 执行 ----------------------------
     def _acquire_slot(self, task_id):
@@ -652,12 +769,15 @@ class DownloadManager:
             item = None
             if not task.get("restored"):
                 item = task.get("_item")
+                if not self._item_has_media(item):
+                    item = None
             if not item:
                 self._set(task_id, message="重新解析作品…", progress=3)
                 items, errors = resolve_text(source_url, cfg, max_links=1)
                 if not items:
                     raise RuntimeError(errors[0] if errors else "作品解析失败")
                 item = items[0]
+            self._drop_item(task_id)
             self._set(task_id, aweme_id=item.get("aweme_id") or task.get("aweme_id") or "",
                       kind=item.get("kind") or "", title=item.get("title") or "",
                       author=item.get("author") or "", cover=item.get("cover") or "")
@@ -714,6 +834,11 @@ class DownloadManager:
                     cb(task_id, final_status, final_message)
                 except Exception as e:
                     self._log("warn", "任务 %s 完成回调异常：%s" % (task_id, str(e)[:160]))
+            self._drop_item(task_id)
+            try:
+                self._prune_finished()
+            except Exception:
+                pass
 
     def _resolve_author_uid(self, item):
         """作者数字 UID：优先作品字段，其次历史记录，最后查作者资料；失败回退未知UID。"""
