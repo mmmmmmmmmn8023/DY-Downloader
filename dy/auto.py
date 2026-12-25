@@ -38,6 +38,18 @@ _SEEN_TABLE_SQL = (
     "sec_uid TEXT NOT NULL, aweme_id TEXT NOT NULL, ts REAL NOT NULL DEFAULT 0, "
     "PRIMARY KEY (sec_uid, aweme_id))"
 )
+_BLOCKED_TABLE_SQL = (
+    "CREATE TABLE IF NOT EXISTS monitor_blocked ("
+    "sec_uid TEXT NOT NULL, aweme_id TEXT NOT NULL, "
+    "reason TEXT NOT NULL DEFAULT '', ts REAL NOT NULL DEFAULT 0, "
+    "PRIMARY KEY (sec_uid, aweme_id))"
+)
+_PERMANENT_ERROR_WORDS = (
+    "作品不存在或已被删除",
+    "该作品分享页暂不支持",
+    "该作品没有可下载的视频或图片",
+    "详情接口未返回可下载媒体",
+)
 
 
 # ---------------------------------------------------------------------------
@@ -103,6 +115,83 @@ def _seen_unmark(sec_uid, aweme_id):
 def _seen_clear(sec_uid):
     with _seen_conn() as conn:
         conn.execute("DELETE FROM monitor_seen WHERE sec_uid=?", (str(sec_uid),))
+
+
+@contextmanager
+def _blocked_conn():
+    conn = db._connect()
+    try:
+        conn.execute(_BLOCKED_TABLE_SQL)
+        yield conn
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _blocked_add(sec_uid, aweme_id, reason, ts=None):
+    with _blocked_conn() as conn:
+        conn.execute(
+            "INSERT INTO monitor_blocked(sec_uid,aweme_id,reason,ts) VALUES(?,?,?,?) "
+            "ON CONFLICT(sec_uid,aweme_id) DO UPDATE SET reason=excluded.reason, ts=excluded.ts",
+            (str(sec_uid), str(aweme_id), str(reason or "")[:300],
+             float(ts if ts is not None else time.time())),
+        )
+
+
+def _blocked_keys(sec_uid):
+    try:
+        with _blocked_conn() as conn:
+            rows = conn.execute(
+                "SELECT aweme_id FROM monitor_blocked WHERE sec_uid=?",
+                (str(sec_uid),),
+            ).fetchall()
+        return {str(r[0]) for r in rows}
+    except Exception:
+        return set()
+
+
+def _blocked_count(sec_uid):
+    try:
+        with _blocked_conn() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM monitor_blocked WHERE sec_uid=?",
+                (str(sec_uid),),
+            ).fetchone()
+        return int(row[0] or 0) if row else 0
+    except Exception:
+        return 0
+
+
+def _blocked_clear(sec_uid):
+    try:
+        with _blocked_conn() as conn:
+            conn.execute("DELETE FROM monitor_blocked WHERE sec_uid=?", (str(sec_uid),))
+    except Exception:
+        pass
+
+
+def _blocked_remove(sec_uid, aweme_id):
+    try:
+        with _blocked_conn() as conn:
+            conn.execute(
+                "DELETE FROM monitor_blocked WHERE sec_uid=? AND aweme_id=?",
+                (str(sec_uid), str(aweme_id)),
+            )
+    except Exception:
+        pass
+
+
+def _blocked_clear_all():
+    try:
+        with _blocked_conn() as conn:
+            conn.execute("DELETE FROM monitor_blocked")
+    except Exception:
+        pass
+
+
+def _is_permanent_error(message):
+    text = str(message or "")
+    return any(word in text for word in _PERMANENT_ERROR_WORDS)
 
 
 # ---------------------------------------------------------------------------
@@ -205,6 +294,9 @@ def _normalize_user_entry(raw):
         "last_check_at": _as_float(raw.get("last_check_at"), 0.0),
         "last_new_at": _as_float(raw.get("last_new_at"), 0.0),
         "last_error": str(raw.get("last_error") or "")[:500],
+        "fail_count": max(0, int(_as_float(raw.get("fail_count"), 0))),
+        "last_fail_at": max(0.0, _as_float(raw.get("last_fail_at"), 0.0)),
+        "cooldown_until": max(0.0, _as_float(raw.get("cooldown_until"), 0.0)),
     }
 
 
@@ -298,6 +390,7 @@ class AutoMonitor:
         self._next_check_at = 0.0
         self._fail_counts = {}
         self._fail_times = {}
+        self._user_rotation = 0
         self.live_poll_fn = None
 
     # -- 基础工具 -----------------------------------------------------------
@@ -429,6 +522,19 @@ class AutoMonitor:
         cfg = self.get_config()
         if not cfg.get("auto_enabled"):
             nxt = 0.0
+        cooldown_min = max(0, int(cfg.get("auto_cooldown_minutes") or 0))
+        now = self._now()
+        for u in users:
+            fails = max(0, int(u.get("fail_count") or 0))
+            last_fail = max(0.0, float(u.get("last_fail_at") or 0.0))
+            until = (last_fail + cooldown_min * 60.0
+                     if fails >= 3 and last_fail > 0 and cooldown_min > 0 else 0.0)
+            u["fail_count"] = fails
+            u["last_fail_at"] = last_fail
+            u["cooldown_until"] = until
+            u["cooldown_remaining_minutes"] = (
+                int((until - now + 59) // 60) if until > now else 0)
+            u["blocked_count"] = _blocked_count(u.get("sec_uid"))
         return {
             "config": cfg,
             "users": users,
@@ -583,6 +689,10 @@ class AutoMonitor:
                     _seen_clear(sec)
                 except Exception as e:
                     self._log("error", "清理监控已见记录失败：%s" % _short_err(e))
+                try:
+                    _blocked_clear(sec)
+                except Exception:
+                    pass
             out = self._users_copy(remaining)
         if removed is not None:
             self._log("info", "移除监控用户：%s" % (removed.get("nickname") or sec[-8:]))
@@ -755,39 +865,117 @@ class AutoMonitor:
         with self._lock:
             self._fail_counts.clear()
             self._fail_times.clear()
+            users = self._load_users_unlocked()
+            changed = False
+            for u in users:
+                if (u.get("fail_count") or u.get("last_fail_at")
+                        or u.get("cooldown_until")):
+                    u["fail_count"] = 0
+                    u["last_fail_at"] = 0.0
+                    u["cooldown_until"] = 0.0
+                    changed = True
+            if changed:
+                try:
+                    self._save_users_unlocked(users)
+                except Exception:
+                    pass
+        try:
+            _blocked_clear_all()
+        except Exception:
+            pass
+
+    def clear_blocked(self, sec_uid):
+        """清除某个监控用户的永久失败记录（允许后续自动重试或手动下载）。"""
+        sec = str(sec_uid or "").strip()
+        _blocked_clear(sec)
+        self._log("info", "已清除永久失败记录：%s" % (sec[-8:] if sec else ""))
+        with self._lock:
+            return self._users_copy(self._load_users_unlocked())
+
+    def _get_user_fail(self, sec_uid):
+        sec = str(sec_uid or "").strip()
+        if not sec:
+            return 0, 0.0
+        with self._lock:
+            for u in self._load_users_unlocked():
+                if u["sec_uid"] == sec:
+                    return (max(0, int(u.get("fail_count") or 0)),
+                            max(0.0, float(u.get("last_fail_at") or 0.0)))
+        return 0, 0.0
 
     def _should_cooldown(self, sec_uid, cooldown_min, now):
         if cooldown_min <= 0:
             return False
-        with self._lock:
-            fails = self._fail_counts.get(sec_uid, 0)
-            last = self._fail_times.get(sec_uid, 0.0)
-            if fails >= 3:
-                if now - last < cooldown_min * 60:
-                    return True
-                self._fail_counts.pop(sec_uid, None)
-                self._fail_times.pop(sec_uid, None)
+        fails, last = self._get_user_fail(sec_uid)
+        if fails >= 3 and last > 0 and (now - last) < cooldown_min * 60:
+            with self._lock:
+                self._fail_counts[sec_uid] = fails
+                self._fail_times[sec_uid] = last
+            return True
+        if fails >= 3:
+            self._clear_fail(sec_uid)
         return False
 
-    def _record_fail(self, sec_uid, now):
+    def _record_fail(self, sec_uid, now, risk=False, cooldown_min=None):
+        sec = str(sec_uid or "").strip()
+        if not sec:
+            return 0
+        if cooldown_min is None:
+            try:
+                cooldown_min = max(
+                    0, int(self.get_config().get("auto_cooldown_minutes") or 0))
+            except Exception:
+                cooldown_min = 0
+        fails, _last = self._get_user_fail(sec)
+        fails += 1
+        if risk:
+            fails = max(fails, 3)
         with self._lock:
-            self._fail_counts[sec_uid] = self._fail_counts.get(sec_uid, 0) + 1
-            self._fail_times[sec_uid] = now
-            return self._fail_counts[sec_uid]
+            self._fail_counts[sec] = fails
+            self._fail_times[sec] = now
+        until = (now + cooldown_min * 60.0) if fails >= 3 and cooldown_min > 0 else 0.0
+        try:
+            self._update_user_fields(sec, {
+                "fail_count": fails,
+                "last_fail_at": now,
+                "cooldown_until": until,
+            })
+        except Exception:
+            pass
+        return fails
 
     def _clear_fail(self, sec_uid):
+        sec = str(sec_uid or "").strip()
+        if not sec:
+            return
+        fails, last = self._get_user_fail(sec)
         with self._lock:
-            self._fail_counts.pop(sec_uid, None)
-            self._fail_times.pop(sec_uid, None)
+            self._fail_counts.pop(sec, None)
+            self._fail_times.pop(sec, None)
+        if fails or last:
+            try:
+                self._update_user_fields(sec, {
+                    "fail_count": 0,
+                    "last_fail_at": 0.0,
+                    "cooldown_until": 0.0,
+                })
+            except Exception:
+                pass
 
     def on_task_done(self, sec_uid, aweme_id, ok, status="", message=""):
         """自动下载任务完成回调：失败时移出已见名单并进入风控冷却。"""
         if ok:
+            sec = str(sec_uid or "").strip()
+            aid = str(aweme_id or "").strip()
+            if sec and aid:
+                _blocked_remove(sec, aid)
             return
         sec = str(sec_uid or "").strip()
         aid = str(aweme_id or "").strip()
         if not sec or not aid:
             return
+        now = self._now()
+        msg = _short_err(message or status or "下载失败", 160)
         if str(status or "") == "cancelled":
             # 用户主动取消：保持已见、不计入失败/风控冷却，避免自动监控立刻重新提交。
             try:
@@ -796,18 +984,30 @@ class AutoMonitor:
                 pass
             self._log("info", "自动下载已取消：作品 %s，保持已见不自动重下" % aid)
             return
+        if _is_permanent_error(msg):
+            try:
+                _blocked_add(sec, aid, msg, ts=now)
+            except Exception:
+                pass
+            try:
+                _seen_mark(sec, aid, now)
+            except Exception:
+                pass
+            try:
+                self._update_user_fields(sec, {
+                    "last_error": "自动下载永久失败：%s" % msg,
+                })
+            except Exception:
+                pass
+            self._log("warn", "自动下载永久失败：作品 %s（%s），已标记跳过自动重试"
+                      % (aid, msg))
+            return
         try:
             _seen_unmark(sec, aid)
         except Exception:
             pass
-        now = self._now()
-        msg = _short_err(message or status or "下载失败", 160)
-        fails = self._record_fail(sec, now)
         risk_words = ("风控", "分享页未找到", "限流", "频繁", "HTTP 429", "HTTP 403", "解析失败")
-        if any(w in msg for w in risk_words):
-            with self._lock:
-                self._fail_counts[sec] = max(self._fail_counts.get(sec, 0), 3)
-            fails = 3
+        fails = self._record_fail(sec, now, risk=any(w in msg for w in risk_words))
         try:
             self._update_user_fields(sec, {"last_error": "自动下载失败：%s" % msg})
         except Exception:
@@ -840,14 +1040,23 @@ class AutoMonitor:
         cutoff_ts = _auto_cutoff_ts(cfg)
         with self._lock:
             users_snapshot = self._load_users_unlocked()
+            n_users = len(users_snapshot)
+            if n_users:
+                start_idx = self._user_rotation % n_users
+                self._user_rotation = (start_idx + 1) % n_users
+                ordered_users = (users_snapshot[start_idx:]
+                                 + users_snapshot[:start_idx])
+            else:
+                ordered_users = []
         new_entries = []
         submitted_this_round = 0
 
-        for u in users_snapshot:
+        for u in ordered_users:
             if not u.get("enabled"):
                 continue
             sec_uid = u["sec_uid"]
             nickname = u.get("nickname") or ("用户_" + sec_uid[-6:])
+            blocked = _blocked_keys(sec_uid)
             now = self._now()
             full_scan, cutoff_date = self._auto_need_full_scan(
                 sec_uid, cfg, force_full=force_full, now=now)
@@ -899,6 +1108,15 @@ class AutoMonitor:
                             if not pub_ts or pub_ts < cutoff_ts:
                                 old_count += 1
                                 continue
+                        if aid in blocked:
+                            try:
+                                if db.history_get(aid):
+                                    _blocked_remove(sec_uid, aid)
+                                    _seen_mark(sec_uid, aid, now)
+                                    downloaded_count += 1
+                            except Exception:
+                                pass
+                            continue
                         passed += 1
                         if aid in seen:
                             downloaded_count += 1

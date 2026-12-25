@@ -221,16 +221,40 @@ function renderAutoUsers() {
       ? '<img class="au-avatar" src="' + escapeAttr(avatarImageUrl(u.avatar, 160)) + '" alt="" onerror="thumbError(this,\'avatar\')"><span class="au-avatar" style="display:none;align-items:center;justify-content:center;background:#fe2c55;color:#fff;font-size:11px;">' + init + '</span>'
       : '<span class="au-avatar" style="display:flex;align-items:center;justify-content:center;background:#fe2c55;color:#fff;font-size:11px;">' + init + '</span>';
     var errBadge = u.last_error ? '<span class="au-live" style="color:#f0883e;border-color:#f0883e;" title="' + escapeAttr(String(u.last_error)) + '">异常</span>' : '';
+    var cdMin = Number(u.cooldown_remaining_minutes || 0);
+    var cdBadge = cdMin > 0
+      ? '<span class="au-live" style="color:#f0883e;border-color:#f0883e;" title="风控冷却中，剩余约 ' + cdMin + ' 分钟">冷却' + cdMin + '分</span>'
+      : '';
+    var blockedCount = Number(u.blocked_count || 0);
+    var blockedBadge = blockedCount > 0
+      ? '<button class="au-live" data-sec="' + escapeAttr(sec) + '" onclick="event.stopPropagation(); unblockAutoUser(this.dataset.sec)" style="color:#f0883e;border-color:#f0883e;" title="永久失败作品，自动监控会跳过；点击清除后重新尝试">失败' + blockedCount + '</button>'
+      : '';
     var liveOn = !!u.live_record;
     var liveBtn = '<button class="au-live' + (liveOn ? ' on' : '') + '" data-sec="' + escapeAttr(sec) + '" onclick="event.stopPropagation(); toggleLiveRecord(this.dataset.sec)" title="' +
       (liveOn ? '已开启自动录播，点击关闭' : '开启后该作者开播会自动录制') + '"><svg class="i"><use href="#ic-live"/></svg>录播</button>';
     var titleText = name + ' UID:' + sec;
     return '<div class="auto-up-item' + (enabled ? ' checked' : '') + '" data-sec="' + escapeAttr(sec) + '" onclick="toggleAutoUp(this.dataset.sec)" title="' + escapeAttr(titleText) + '">' +
-      avatar + '<span class="au-name">' + escapeHtml(name) + '</span>' + errBadge + liveBtn +
+      avatar + '<span class="au-name">' + escapeHtml(name) + '</span>' + errBadge + cdBadge + blockedBadge + liveBtn +
       '<button class="au-remove" data-sec="' + escapeAttr(sec) + '" onclick="event.stopPropagation(); removeAutoUp(this.dataset.sec)" title="移出列表">&times;</button>' +
     '</div>';
   }).join('');
   _updateAutoUpMore();
+}
+
+async function unblockAutoUser(secUid) {
+  secUid = String(secUid || '');
+  if (!secUid) return;
+  try {
+    var d = await api('/api/auto/users', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'unblock', sec_uid: secUid })
+    });
+    if (d && d.ok === false) throw new Error(d.error || '操作失败');
+    await refreshAutoStatus(false);
+    showToast('已清除永久失败记录，后续检查会重新尝试');
+  } catch (e) {
+    showToast(e.message || '清除失败', 'err');
+  }
 }
 
 async function toggleLiveRecord(secUid) {

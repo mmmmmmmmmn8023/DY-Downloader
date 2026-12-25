@@ -414,6 +414,7 @@ class DownloadManager:
         self._tasks = {}
         self._cancel_events = {}
         self._done_callbacks = {}
+        self.finished_hook = None
         self._version_seq = int(time.time() * 1000)
         self._executor = ThreadPoolExecutor(max_workers=MAX_CONCURRENT_CAP + 2,
                                             thread_name_prefix="dydl")
@@ -834,6 +835,12 @@ class DownloadManager:
                     cb(task_id, final_status, final_message)
                 except Exception as e:
                     self._log("warn", "任务 %s 完成回调异常：%s" % (task_id, str(e)[:160]))
+            hook = self.finished_hook
+            if callable(hook):
+                try:
+                    hook(self.public_task(task_id))
+                except Exception as e:
+                    self._log("warn", "任务 %s 完成钩子异常：%s" % (task_id, str(e)[:160]))
             self._drop_item(task_id)
             try:
                 self._prune_finished()

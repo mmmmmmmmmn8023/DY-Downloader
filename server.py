@@ -1410,6 +1410,11 @@ def api_auto_users(h, data):
                 enabled_val = bool(enabled) if not isinstance(enabled, str) else (
                     enabled.strip().lower() in ("1", "true", "yes", "on"))
             users = AUTO.toggle_live_record(sec, enabled=enabled_val)
+        elif action == "unblock":
+            if not sec:
+                h._error("缺少 sec_uid", 400)
+                return
+            users = AUTO.clear_blocked(sec)
         else:
             h._error("未知操作", 400)
             return
@@ -1457,6 +1462,18 @@ def _make_auto_on_done(sec, aid):
         except Exception:
             pass
     return _on_done
+
+
+def _kick_sync_for_task(task):
+    """下载成功后立即唤醒网盘同步，避免等完整稳定期/轮询。"""
+    if not isinstance(task, dict) or task.get("status") != "done":
+        return
+    files = task.get("files") or []
+    if files and SYNC is not None:
+        try:
+            SYNC.kick(files)
+        except Exception:
+            pass
 
 
 def _auto_submit_entry(url, entry):
@@ -2065,6 +2082,7 @@ def main():
     SYNC = CloudSync(BASE_DIR, lambda: [get_download_base(db.get_config())], db,
                      backup_builder=build_backup,
                      account_name_getter=lambda: dy_account.get_account_name(db.get_config()))
+    MANAGER.finished_hook = _kick_sync_for_task
     try:
         server = _Server((host, port), Handler)
     except OSError as e:
