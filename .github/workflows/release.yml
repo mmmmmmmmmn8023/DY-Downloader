@@ -1,0 +1,166 @@
+name: 打包发布（服务器版）
+
+# 打 tag（v*）自动打包并发布 GitHub Release：
+#   douyin-downloader-server-vX.Y.Z.zip  服务器版（不含 data/logs/.env 等运行期文件）
+#
+# DYD 目前只有 Linux/Python 服务端部署形态，没有 BLD 的 start.bat / ffmpeg.exe
+# 本地版专属文件，因此发布包只保留服务器版；以后增加本地版文件可再扩展。
+#
+# 本 workflow 不用任何第三方 action：checkout 用 git 命令 + 预装的 gh CLI 完成，
+# 发布也走 gh release 命令。日常代码检查见 ci.yml；发布前这里再做一遍语法检查兜底。
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:          # 支持手动触发（不依赖 tag）
+
+permissions:
+  contents: write             # 创建 Release + 上传附件
+
+# 同一 ref 的发布串行执行（不取消进行中的发布，避免删了一半 Release）。
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: 打包并发布
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: 拉取代码（git 命令替代 actions/checkout）
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # 用预置 GITHUB_TOKEN 拉取当前仓库，替代 checkout action。
+          # GITHUB_SHA 是触发本次 workflow 的提交（tag 触发时即 tag 指向的提交）。
+          git init -q
+          git remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "${GITHUB_SHA}" || git fetch -q --depth 1 origin "${GITHUB_REF}"
+          git checkout -q FETCH_HEAD
+
+      - name: 发布前语法检查
+        run: |
+          set -euo pipefail
+          python3 --version
+          python3 -m compileall -q server.py dy/
+          for f in static/*.js; do node --check "$f"; done
+
+      - name: 解析版本号
+        id: version
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            VER="${GITHUB_REF#refs/tags/}"
+            IS_TAG=true
+          else
+            VER="manual-$(date -u +%Y%m%d-%H%M%S)"
+            IS_TAG=false
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "is_tag=$IS_TAG" >> "$GITHUB_OUTPUT"
+          echo "版本号: $VER（is_tag=$IS_TAG）"
+
+      - name: 打包服务器版（排除开发用文件）
+        run: |
+          set -euo pipefail
+          mkdir -p dist /tmp/server-src
+          # 用 git archive 导出干净代码（不带 .git 与未跟踪文件）
+          git archive --format=tar HEAD | tar -x -C /tmp/server-src
+          cd /tmp/server-src
+          # 删掉开发用文件（不进发行包）：
+          #   .gitattributes / .gitignore / .github / 测试与缓存目录
+          # 保留 README、requirements.txt、dy/douyin/sign/LICENSE 与 NOTICE
+          rm -rf .gitattributes .gitignore .github tests data logs downloads .venv .browser
+          # 进入目录内部打包，避免 zip 顶层多一层 server-src 文件夹
+          zip -r -q "$GITHUB_WORKSPACE/dist/douyin-downloader-server-${{ steps.version.outputs.version }}.zip" .
+
+      - name: 校验产物（精确断言，失败即中止发布）
+        run: |
+          set -euo pipefail
+          VER="${{ steps.version.outputs.version }}"
+          SERVER_ZIP="dist/douyin-downloader-server-${VER}.zip"
+          [ -s "$SERVER_ZIP" ] || { echo "缺少产物: $SERVER_ZIP"; exit 1; }
+          ls -lh dist/
+
+          # 不应出现在发行包里的开发/缓存/运行期文件（\.git 等）
+          BAD_RE='(^|/)__pycache__(/|$)|(^|/)[^/]+\.py[cod]$|(^|/)\.venv/|(^|/)\.git(/|$)|(^|/)\.github/|(^|/)\.gitignore$|(^|/)\.gitattributes$|(^|/)\.env$|(^|/)data/|(^|/)logs/|(^|/)downloads/|(^|/)\.browser/'
+
+          echo '--- 服务器版内容检查 ---'
+          unzip -Z1 "$SERVER_ZIP" > /tmp/zip-server.txt
+          [ "$(wc -l < /tmp/zip-server.txt)" -gt 10 ] || { echo '服务器版内容过少'; exit 1; }
+          if grep -Eq "$BAD_RE" /tmp/zip-server.txt; then
+            echo '服务器版包含应排除的开发/缓存/运行期文件:'; grep -En "$BAD_RE" /tmp/zip-server.txt | head -20; exit 1
+          fi
+          for f in \
+            server.py requirements.txt README.md \
+            dy/__init__.py \
+            dy/core/__init__.py dy/core/db.py dy/core/auth.py \
+            dy/douyin/__init__.py dy/douyin/client.py dy/douyin/webclient.py \
+            dy/douyin/parser.py dy/douyin/browser_worker.py dy/douyin/sign/signer.py \
+            dy/douyin/sign/LICENSE dy/douyin/sign/NOTICE.md \
+            dy/download/downloader.py \
+            dy/auto/monitor.py \
+            dy/live/manager.py dy/live/worker.py \
+            dy/sync/cloud.py dy/sync/blblbdy.py \
+            static/app.js static/app.css static/index.html; do
+            grep -qxF "$f" /tmp/zip-server.txt || { echo "服务器版缺少必需文件: $f"; exit 1; }
+          done
+          echo '  ✓ 服务器版内容正确'
+
+          # 生成校验和，随 Release 一起发布
+          (cd dist && sha256sum "douyin-downloader-server-${VER}.zip" > SHA256SUMS)
+          cat dist/SHA256SUMS
+          echo 'ZIP VALIDATION OK'
+
+      - name: 创建/更新 Release（gh CLI 替代 gh-release action）
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VER="${{ steps.version.outputs.version }}"
+          IS_TAG="${{ steps.version.outputs.is_tag }}"
+          if [ "$IS_TAG" = "true" ]; then
+            BUILD_NOTE=''
+          else
+            # 用 printf 生成提示行，确保 \n 是真正的换行而不是字面量
+            BUILD_NOTE=$(printf '> ⚠️ 本包为手动触发的预发布构建（tag `%s`），不是正式版本。\n' "${VER}")
+          fi
+          BODY=$(cat <<EOF
+          Douyin-Downloader ${VER}
+
+          ${BUILD_NOTE}
+          ## 下载
+
+          | 文件 | 适用 |
+          |---|---|
+          | **douyin-downloader-server-${VER}.zip** | Linux/Python 服务端部署 |
+          | **SHA256SUMS** | 校验压缩包完整性 |
+
+          构建提交：\`${GITHUB_SHA}\`
+
+          部署方式见 [README](https://github.com/${GITHUB_REPOSITORY}#readme)。
+          EOF
+          )
+
+          # 已存在的 Release（重打同版本 tag）先删再建，避免「同名 tag 已存在」报错。
+          # 不加 --cleanup-tag：保留已有 tag，后面用 --verify-tag 确认它存在。
+          if gh release view "${VER}" >/dev/null 2>&1; then
+            gh release delete "${VER}" --yes
+          fi
+
+          ARGS=( "${VER}"
+            "dist/douyin-downloader-server-${VER}.zip"
+            "dist/SHA256SUMS"
+            --title "${VER}"
+            --notes "${BODY}" )
+          if [ "$IS_TAG" = "true" ]; then
+            # tag 触发：tag 必须已存在，且由本次推送创建；不允许 gh 在默认分支新建 tag
+            ARGS+=( --verify-tag )
+          else
+            # 手动触发：tag 指向本次构建的提交，并标记为预发布，不抢占 Latest
+            ARGS+=( --target "${GITHUB_SHA}" --prerelease )
+          fi
+          gh release create "${ARGS[@]}"
