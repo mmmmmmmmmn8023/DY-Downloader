@@ -111,7 +111,7 @@ jobs:
             echo '服务器版包含应排除的开发/缓存/运行期文件:'; grep -En "$BAD_RE" /tmp/zip-server.txt | head -20; exit 1
           fi
           for f in \
-            server.py requirements.txt README.md \
+            server.py requirements.txt README.md LICENSE \
             dy/__init__.py \
             dy/core/__init__.py dy/core/db.py dy/core/auth.py \
             dy/douyin/__init__.py dy/douyin/client.py dy/douyin/webclient.py \
@@ -135,7 +135,7 @@ jobs:
             echo '本地版包含应排除的开发/缓存/运行期文件:'; grep -En "$BAD_RE" /tmp/zip-local.txt | head -20; exit 1
           fi
           for f in \
-            server.py requirements.txt README.md start.bat \
+            server.py requirements.txt README.md start.bat LICENSE \
             dy/__init__.py \
             dy/core/__init__.py dy/core/db.py dy/core/auth.py \
             dy/douyin/__init__.py dy/douyin/client.py dy/douyin/webclient.py \
