@@ -85,6 +85,8 @@ DY_AUTH=off DY_PORT=8010 .venv/bin/python server.py
 ```
 打开 http://127.0.0.1:8010 。
 
+Windows：双击项目根目录的 `start.bat`，会自动查找/安装 Python 3.10+、创建 `.venv`、安装依赖并启动，默认打开 http://localhost:8010；端口可用 `set DY_PORT=8080` 覆盖。直播录制需要系统 PATH 中有 `ffmpeg`，或设置 `DY_FFMPEG`。
+
 生产/反代部署必须设置 `DY_AUTH=on` 与强密码 `DY_PASSWORD`（首次初始化账号 `DY_USER`，默认 admin）。
 
 ## 环境变量

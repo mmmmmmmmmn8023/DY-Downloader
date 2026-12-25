@@ -1,10 +1,11 @@
-name: 打包发布（服务器版）
+name: 打包发布（服务器版 + 本地版）
 
 # 打 tag（v*）自动打包并发布 GitHub Release：
-#   douyin-downloader-server-vX.Y.Z.zip  服务器版（不含 data/logs/.env 等运行期文件）
+#   douyin-downloader-server-vX.Y.Z.zip  服务器版（不含 start.bat / ffmpeg 等本地专属文件）
+#   douyin-downloader-local-vX.Y.Z.zip   本地版（含 start.bat，适用于 Windows 双击启动）
 #
-# DYD 目前只有 Linux/Python 服务端部署形态，没有 BLD 的 start.bat / ffmpeg.exe
-# 本地版专属文件，因此发布包只保留服务器版；以后增加本地版文件可再扩展。
+# 单份代码、两种打包；服务器版不带 Windows 便捷文件，本地版多带 start.bat。
+# 注意：DYD 仓库目前没有内置 ffmpeg.exe，直播录制需在系统中安装 ffmpeg 或设置 DY_FFMPEG。
 #
 # 本 workflow 不用任何第三方 action：checkout 用 git 命令 + 预装的 gh CLI 完成，
 # 发布也走 gh release 命令。日常代码检查见 ci.yml；发布前这里再做一遍语法检查兜底。
@@ -63,7 +64,7 @@ jobs:
           echo "is_tag=$IS_TAG" >> "$GITHUB_OUTPUT"
           echo "版本号: $VER（is_tag=$IS_TAG）"
 
-      - name: 打包服务器版（排除开发用文件）
+      - name: 打包服务器版（排除开发与本地专属文件）
         run: |
           set -euo pipefail
           mkdir -p dist /tmp/server-src
@@ -72,17 +73,32 @@ jobs:
           cd /tmp/server-src
           # 删掉开发用文件（不进发行包）：
           #   .gitattributes / .gitignore / .github / 测试与缓存目录
+          # 删掉本地版专属文件：start.bat / ffmpeg
           # 保留 README、requirements.txt、dy/douyin/sign/LICENSE 与 NOTICE
-          rm -rf .gitattributes .gitignore .github tests data logs downloads .venv .browser
+          rm -rf .gitattributes .gitignore .github tests data logs downloads .venv .browser start.bat ffmpeg
           # 进入目录内部打包，避免 zip 顶层多一层 server-src 文件夹
           zip -r -q "$GITHUB_WORKSPACE/dist/douyin-downloader-server-${{ steps.version.outputs.version }}.zip" .
+
+      - name: 打包本地版（含 start.bat，删开发用文件）
+        run: |
+          set -euo pipefail
+          mkdir -p dist /tmp/local-src
+          git archive --format=tar HEAD | tar -x -C /tmp/local-src
+          # 本地版保留 start.bat；只删开发用文件与运行期目录
+          rm -rf /tmp/local-src/.gitattributes /tmp/local-src/.gitignore /tmp/local-src/.github \
+            /tmp/local-src/tests /tmp/local-src/data /tmp/local-src/logs /tmp/local-src/downloads \
+            /tmp/local-src/.venv /tmp/local-src/.browser
+          cd /tmp/local-src
+          zip -r -q "$GITHUB_WORKSPACE/dist/douyin-downloader-local-${{ steps.version.outputs.version }}.zip" .
 
       - name: 校验产物（精确断言，失败即中止发布）
         run: |
           set -euo pipefail
           VER="${{ steps.version.outputs.version }}"
           SERVER_ZIP="dist/douyin-downloader-server-${VER}.zip"
+          LOCAL_ZIP="dist/douyin-downloader-local-${VER}.zip"
           [ -s "$SERVER_ZIP" ] || { echo "缺少产物: $SERVER_ZIP"; exit 1; }
+          [ -s "$LOCAL_ZIP" ] || { echo "缺少产物: $LOCAL_ZIP"; exit 1; }
           ls -lh dist/
 
           # 不应出现在发行包里的开发/缓存/运行期文件（\.git 等）
@@ -108,10 +124,36 @@ jobs:
             static/app.js static/app.css static/index.html; do
             grep -qxF "$f" /tmp/zip-server.txt || { echo "服务器版缺少必需文件: $f"; exit 1; }
           done
+          for f in start.bat; do
+            if grep -qxF "$f" /tmp/zip-server.txt; then echo "服务器版不应包含: $f"; exit 1; fi
+          done
           echo '  ✓ 服务器版内容正确'
 
+          echo '--- 本地版内容检查 ---'
+          unzip -Z1 "$LOCAL_ZIP" > /tmp/zip-local.txt
+          if grep -Eq "$BAD_RE" /tmp/zip-local.txt; then
+            echo '本地版包含应排除的开发/缓存/运行期文件:'; grep -En "$BAD_RE" /tmp/zip-local.txt | head -20; exit 1
+          fi
+          for f in \
+            server.py requirements.txt README.md start.bat \
+            dy/__init__.py \
+            dy/core/__init__.py dy/core/db.py dy/core/auth.py \
+            dy/douyin/__init__.py dy/douyin/client.py dy/douyin/webclient.py \
+            dy/douyin/parser.py dy/douyin/browser_worker.py dy/douyin/sign/signer.py \
+            dy/douyin/sign/LICENSE dy/douyin/sign/NOTICE.md \
+            dy/download/downloader.py \
+            dy/auto/monitor.py \
+            dy/live/manager.py dy/live/worker.py \
+            dy/sync/cloud.py dy/sync/blblbdy.py \
+            static/app.js static/app.css static/index.html; do
+            grep -qxF "$f" /tmp/zip-local.txt || { echo "本地版缺少必需文件: $f"; exit 1; }
+          done
+          echo '  ✓ 本地版内容正确'
+
           # 生成校验和，随 Release 一起发布
-          (cd dist && sha256sum "douyin-downloader-server-${VER}.zip" > SHA256SUMS)
+          (cd dist && sha256sum \
+            "douyin-downloader-server-${VER}.zip" \
+            "douyin-downloader-local-${VER}.zip" > SHA256SUMS)
           cat dist/SHA256SUMS
           echo 'ZIP VALIDATION OK'
 
@@ -137,6 +179,7 @@ jobs:
           | 文件 | 适用 |
           |---|---|
           | **douyin-downloader-server-${VER}.zip** | Linux/Python 服务端部署 |
+          | **douyin-downloader-local-${VER}.zip** | Windows 本地版（双击 start.bat） |
           | **SHA256SUMS** | 校验压缩包完整性 |
 
           构建提交：\`${GITHUB_SHA}\`
@@ -153,6 +196,7 @@ jobs:
 
           ARGS=( "${VER}"
             "dist/douyin-downloader-server-${VER}.zip"
+            "dist/douyin-downloader-local-${VER}.zip"
             "dist/SHA256SUMS"
             --title "${VER}"
             --notes "${BODY}" )
