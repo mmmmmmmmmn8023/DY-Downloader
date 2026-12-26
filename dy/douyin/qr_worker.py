@@ -22,8 +22,14 @@ USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0"
 )
-LAUNCH_ARGS = ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"]
-VIEWPORT = {"width": 1440, "height": 900}
+LAUNCH_ARGS = [
+    "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
+    "--disable-extensions", "--disable-background-networking",
+    "--no-first-run", "--disable-sync", "--mute-audio",
+    "--disable-features=Translate,MediaRouter,OptimizationHints",
+]
+# 小服务器优化：二维码从 get_qrcode 接口的 base64 获取，不需要完整样式/图片渲染
+VIEWPORT = {"width": 1000, "height": 700}
 LOGIN_URL = "https://www.douyin.com/user/self"
 LOGIN_READY_TIMEOUT = 35.0   # 等待登录层/二维码
 QR_HARD_TIMEOUT = 150.0      # 二维码生成后最长等待扫码时间
@@ -81,12 +87,13 @@ def main():
         try:
             browser = p.chromium.launch(headless=True, args=LAUNCH_ARGS)
             context = browser.new_context(
-                user_agent=USER_AGENT, viewport=VIEWPORT, locale="zh-CN")
+                user_agent=USER_AGENT, viewport=VIEWPORT, locale="zh-CN",
+                service_workers="block", reduced_motion="reduce")
             page = context.new_page()
 
             def route_block(route):
                 try:
-                    if route.request.resource_type in ("image", "media", "font"):
+                    if route.request.resource_type in ("image", "media", "font", "stylesheet"):
                         route.abort()
                     else:
                         route.continue_()
