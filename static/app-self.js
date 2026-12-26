@@ -214,7 +214,14 @@ function selfCardHtml(it, source) {
   } else if (link) {
     dlBtn = '<button class="btn-download" data-url="' + escapeAttr(link) + '" data-id="' + escapeAttr(id) + '" data-source="' + escapeAttr(source || '') + '" onclick="selfGoDownload(this.dataset.url, this.dataset.source, this.dataset.id)">下载</button>';
   }
-  var actions = (direct || dlBtn) ? (direct + dlBtn) : '';
+  var awemeType = (it.aweme_type !== undefined && it.aweme_type !== null && String(it.aweme_type) !== '')
+    ? String(it.aweme_type) : (kind === 'image' ? '68' : '0');
+  var removeKind = source === 'likes' ? 'likes' : 'favorites';
+  var removeBtn = id
+    ? '<button class="btn-remove" data-remove-kind="' + removeKind + '" data-aweme-id="' + escapeAttr(id) +
+      '" data-aweme-type="' + escapeAttr(awemeType) + '" onclick="removeSelfItem(this)">移除</button>'
+    : '';
+  var actions = (direct || dlBtn || removeBtn) ? (direct + dlBtn + removeBtn) : '';
   // 收藏作者：加入/移出「常用作者」（与顶部「收藏当前」同一份 favUps）
   var sec = String(it.sec_uid || '');
   var isFav = !!(sec && typeof isFavUp === 'function' && isFavUp(sec));
@@ -465,6 +472,57 @@ async function selfGoDownload(url, source, awemeId) {
     if (typeof kickStatusPoll === 'function') kickStatusPoll();
   } catch (e) {
     showToast((e && e.message) || '提交下载失败', 'err');
+  }
+}
+
+// 从点赞/收藏列表移除作品：只操作抖音账号列表，不动本地下载记录与文件
+async function removeSelfItem(btn) {
+  if (!btn || btn.disabled) return;
+  var kind = btn.dataset.removeKind === 'likes' ? 'likes' : 'favorites';
+  var aid = String(btn.dataset.awemeId || '');
+  var awemeType = parseInt(btn.dataset.awemeType, 10);
+  if (isNaN(awemeType) || awemeType < 0) awemeType = 0;
+  if (!aid) return;
+  var isLikes = kind === 'likes';
+  var card = btn.closest ? btn.closest('.self-card') : null;
+  var titleEl = card ? card.querySelector('.sc-title') : null;
+  var title = (titleEl && titleEl.textContent) || '该作品';
+  var ok = await askConfirm({
+    title: isLikes ? '取消点赞' : '取消收藏',
+    message: '确定把「' + title + '」从' + (isLikes ? '点赞' : '收藏') + '列表移除吗？',
+    foot: isLikes
+      ? '只取消抖音账号的点赞，不会删除本地下载记录和文件；需要时可回到抖音重新点赞。'
+      : '只取消抖音账号的收藏，不会删除本地下载记录和文件；需要时可回到抖音重新收藏。',
+    okText: '移除',
+    danger: true
+  });
+  if (!ok) return;
+  btn.disabled = true;
+  var oldText = btn.textContent;
+  btn.textContent = '移除中…';
+  try {
+    var d = await api('/api/self/' + kind + '/remove', {
+      method: 'POST',
+      body: JSON.stringify({ aweme_id: aid, aweme_type: awemeType })
+    });
+    if (!d || d.ok === false || d.error) throw new Error((d && d.error) || '移除失败');
+    showToast(isLikes ? '已取消点赞' : '已取消收藏');
+    var list = (selfItems[kind] || []).filter(function (x) {
+      return String(x.aweme_id || '') !== aid;
+    });
+    selfItems[kind] = list;
+    if (selfProfile) {
+      var field = isLikes ? 'favoriting_count' : 'collect_count';
+      var v = parseInt(selfProfile[field] || 0, 10);
+      if (v > 0) selfProfile[field] = v - 1;
+    }
+    var loadedPages = Math.max(1, Math.ceil(list.length / selfPerPage));
+    if ((selfPage[kind] || 1) > loadedPages) selfPage[kind] = loadedPages;
+    renderSelfContent();
+  } catch (e) {
+    showToast('移除失败：' + ((e && e.message) || '网络异常'), 'err');
+    btn.disabled = false;
+    btn.textContent = oldText;
   }
 }
 

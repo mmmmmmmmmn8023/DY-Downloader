@@ -1289,6 +1289,40 @@ def api_self_favorites(h, params):
     _api_self_list(h, params, "favorites")
 
 
+def _api_self_remove(h, data, kind):
+    data = data or {}
+    aid = str(data.get("aweme_id") or "").strip()
+    if not re.fullmatch(r"\d{6,30}", aid):
+        h._error("缺少或无效的作品 aweme_id", 400)
+        return
+    try:
+        aweme_type = max(0, int(data.get("aweme_type") or 0))
+    except Exception:
+        aweme_type = 0
+    label = "点赞" if kind == "likes" else "收藏"
+    try:
+        if kind == "likes":
+            dy_webclient.remove_like(aid, aweme_type=aweme_type)
+        else:
+            dy_webclient.remove_favorite(aid, aweme_type=aweme_type)
+    except RuntimeError as e:
+        h._error(str(e)[:300], 400)
+        return
+    except Exception as e:
+        _logger.exception("取消我的%s失败：%s", label, str(e)[:120])
+        h._error("取消%s失败" % label, 502)
+        return
+    h._json({"ok": True, "kind": kind, "aweme_id": aid})
+
+
+def api_self_likes_remove(h, data):
+    _api_self_remove(h, data, "likes")
+
+
+def api_self_favorites_remove(h, data):
+    _api_self_remove(h, data, "favorites")
+
+
 # ==================== 用户主页 ====================
 def api_user_resolve(h, data):
     text = str(data.get("text") or data.get("url") or "").strip()
@@ -2029,6 +2063,8 @@ _ROUTES_POST.update({
     "/api/backup/import": api_backup_import,
     "/api/cookie": api_cookie_save,
     "/api/cookie/check": api_cookie_check,
+    "/api/self/likes/remove": api_self_likes_remove,
+    "/api/self/favorites/remove": api_self_favorites_remove,
     "/api/user/resolve": api_user_resolve,
     "/api/auto/config": api_auto_config,
     "/api/auto/users": api_auto_users,

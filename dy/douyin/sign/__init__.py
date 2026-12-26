@@ -12,12 +12,16 @@ from .signer import (
     build_profile_other_params,
     build_posts_params,
     build_detail_params,
+    build_digg_params,
+    build_collect_params,
     sign_query,
     request_likes,
     request_bookmarks,
     request_profile_other,
     request_posts,
     request_detail,
+    request_digg,
+    request_collect,
 )
 
 __all__ = [
@@ -28,10 +32,14 @@ __all__ = [
     "build_profile_other_params",
     "build_posts_params",
     "build_detail_params",
+    "build_digg_params",
+    "build_collect_params",
     "sign_query",
     "request_likes",
     "request_bookmarks",
     "request_profile_other",
     "request_posts",
     "request_detail",
+    "request_digg",
+    "request_collect",
 ]
