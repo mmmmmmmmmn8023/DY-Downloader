@@ -3367,3 +3367,23 @@ body.cookie-gated { overflow: hidden; }
   }
   .dyn-grid .dynamic-card .item-checkbox { width: 14px; height: 14px; }
 }
+
+/* ===== 下载全部范围选择弹窗（作者主页） ===== */
+#dlAllScopeModal .dlall-scope-list { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+#dlAllScopeModal .dlall-scope-item {
+  display: flex; align-items: center; gap: 8px;
+  padding: 9px 12px; min-height: 36px; box-sizing: border-box;
+  background: #0d1117; border: 1px solid #30363d; border-radius: 8px;
+  font-size: 13px; color: #c9d1d9; cursor: pointer; transition: 0.15s;
+  margin-bottom: 0;
+}
+@media (hover: hover) and (pointer: fine) {
+  #dlAllScopeModal .dlall-scope-item:hover { border-color: #484f58; }
+}
+#dlAllScopeModal .dlall-scope-item input[type="radio"] {
+  width: 16px; height: 16px; margin: 0; padding: 0; flex: 0 0 auto;
+  accent-color: #fe2c55; cursor: pointer;
+}
+#dlAllScopeModal .dlall-scope-item.active {
+  border-color: #fe2c55; background: rgba(254, 44, 85, 0.08); color: #e6edf3;
+}

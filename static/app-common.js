@@ -272,8 +272,8 @@ function askConfirm(opts) {
   }
   var cancelBtn = document.getElementById('confirmCancelBtn');
   if (cancelBtn) {
-    cancelBtn.style.display = '';
-    try { cancelBtn.focus(); } catch (e) {}
+    cancelBtn.style.display = o.hideCancel ? 'none' : '';
+    if (!o.hideCancel) { try { cancelBtn.focus(); } catch (e) {} }
   }
   modal.classList.add('show');
   return new Promise(function (resolve) { _confirmResolver = resolve; });
@@ -285,4 +285,14 @@ function resolveConfirm(ok) {
   var r = _confirmResolver;
   _confirmResolver = null;
   if (r) { try { r(!!ok); } catch (e) {} }
+}
+
+// 单按钮提示弹窗（隐藏取消按钮）；用法与 askConfirm 相同，可传字符串或选项对象
+function askNotice(opts) {
+  var o = (opts && typeof opts === 'object')
+    ? Object.assign({}, opts)
+    : { message: String(opts == null ? '' : opts) };
+  o.hideCancel = true;
+  o.okText = o.okText || '知道了';
+  return askConfirm(o);
 }

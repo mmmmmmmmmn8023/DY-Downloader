@@ -190,7 +190,8 @@ function renderCurrentItems() {
   var box = document.getElementById('content');
   if (!box) return;
   var daBtn = document.getElementById('downloadAllBtn');
-  if (daBtn) daBtn.textContent = '下载全部';
+  // 下载全部运行中不能覆盖进度文案（轮询/切换作者会触发重渲染）
+  if (daBtn && daBtn.dataset.busy !== '1') daBtn.textContent = '下载全部';
   var items = visibleItems();
   if (!parsedItems.length) {
     if (typeof userMode !== 'undefined' && userMode) {

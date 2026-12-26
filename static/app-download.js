@@ -275,34 +275,53 @@ async function downloadItem(id) {
   }
 }
 
+// 分块并发提交（真正并发下载仍由服务端 max_concurrent 控制）
+async function _submitBatchItems(items, opts) {
+  opts = opts || {};
+  var concurrency = Math.max(1, Math.min(20, Number(opts.concurrency) || 10));
+  var stats = { ok: 0, skipped: 0, failed: 0, failedItems: [] };
+  var done = 0;
+  var total = items.length;
+  for (var start = 0; start < total; start += concurrency) {
+    var chunk = items.slice(start, start + concurrency);
+    var jobs = chunk.map(async function (it) {
+      var id = String(it.aweme_id || '');
+      try {
+        var res = await _submitItem(it, false);
+        if (res === 'queued') { stats.ok++; selectedIds.delete(id); }
+        else if (res === 'already_downloaded') { downloadedSet.add(id); stats.skipped++; selectedIds.delete(id); }
+        else { stats.skipped++; selectedIds.delete(id); }
+      } catch (e) {
+        stats.failed++;
+        stats.failedItems.push(it);
+      }
+      done++;
+      if (typeof opts.onProgress === 'function') {
+        try { opts.onProgress(done, total); } catch (e) {}
+      }
+    });
+    await Promise.all(jobs);
+  }
+  return stats;
+}
+
 async function _submitMany(items, label) {
-  if (!items.length) { showToast('没有可下载的作品', 'warn'); return; }
+  if (!items.length) { showToast('没有可下载的作品', 'warn'); return null; }
   batchSubmitting = true;
   updateSelectedCount();
-  var ok = 0, failed = 0, skipped = 0;
   var btn = document.getElementById('batchBtn');
   if (btn) btn.textContent = '提交中…';
-  for (var i = 0; i < items.length; i++) {
-    var it = items[i];
-    var id = String(it.aweme_id || '');
-    try {
-      var res = await _submitItem(it, false);
-      if (res === 'queued') { ok++; selectedIds.delete(id); }
-      else if (res === 'already_downloaded') { downloadedSet.add(id); skipped++; selectedIds.delete(id); }
-      else { skipped++; selectedIds.delete(id); }
-    } catch (e) {
-      failed++;
-    }
-  }
+  var stats = await _submitBatchItems(items, { concurrency: 10 });
   batchSubmitting = false;
   if (btn) btn.textContent = '批量下载';
-  if (ok > 0) setDownloadPanelOpen(true);
+  if (stats.ok > 0) setDownloadPanelOpen(true);
   kickStatusPoll();
   renderCurrentItems();
-  var msg = label + '：已提交 ' + ok + ' 个';
-  if (skipped) msg += '，跳过 ' + skipped + ' 个';
-  if (failed) msg += '，失败 ' + failed + ' 个';
-  showToast(msg, failed ? 'warn' : 'ok');
+  var msg = label + '：已提交 ' + stats.ok + ' 个';
+  if (stats.skipped) msg += '，跳过 ' + stats.skipped + ' 个';
+  if (stats.failed) msg += '，失败 ' + stats.failed + ' 个';
+  showToast(msg, stats.failed ? 'warn' : 'ok');
+  return stats;
 }
 
 async function batchDownload() {
@@ -314,17 +333,238 @@ async function batchDownload() {
   await _submitMany(items, '批量下载');
 }
 
+// ==================== 下载全部（作者模式：跨页汇总，每次最多 100 条） ====================
+var DL_ALL_LIMIT = 100;      // 单次最多提交的未下载作品数
+var DL_ALL_MAX_PAGES = 30;   // 单次汇总最多扫描的页数
+var DL_ALL_PAGE_COUNT = 12;  // 与作者主页翻页一致，复用服务端分页缓冲
+var DL_ALL_CONCURRENCY = 10; // 提交并发（实际下载并发由服务端控制）
+
+function _dlAllScopeLabel(scope) {
+  if (scope === 'video') return '视频';
+  if (scope === 'image') return '图文';
+  return '全部作品';
+}
+
+function _dlAllKindMatch(it, scope) {
+  if (scope !== 'video' && scope !== 'image') return true;
+  return String((it && it.kind) || 'video') === scope;
+}
+
+function openDlAllScope() {
+  var group = document.getElementById('dlAllScopeGroup');
+  if (!group) return;
+  var nick = (currentUser && currentUser.nickname) || '该作者';
+  var preset = (currentTab === 'video' || currentTab === 'image') ? currentTab : 'all';
+  var scopes = [
+    ['all', '全部作品'],
+    ['video', '仅视频'],
+    ['image', '仅图文']
+  ];
+  group.innerHTML = scopes.map(function (s) {
+    var on = s[0] === preset;
+    return '<label class="dlall-scope-item' + (on ? ' active' : '') + '">' +
+      '<input type="radio" name="dlAllScope" value="' + s[0] + '"' + (on ? ' checked' : '') +
+      ' onchange="onDlAllScopeChange(this)">' +
+      '<span>' + escapeHtml(s[1]) + '</span></label>';
+  }).join('');
+  var titleEl = document.getElementById('dlAllScopeTitle');
+  if (titleEl) titleEl.textContent = '下载全部 · ' + nick;
+  var descEl = document.getElementById('dlAllScopeDesc');
+  if (descEl) {
+    descEl.textContent = '从第 1 页开始汇总该作者未下载的作品，每次最多提交 ' +
+      DL_ALL_LIMIT + ' 条；已下载的作品会自动跳过。';
+  }
+  var modal = document.getElementById('dlAllScopeModal');
+  if (modal) modal.classList.add('show');
+}
+
+function onDlAllScopeChange(radio) {
+  var group = document.getElementById('dlAllScopeGroup');
+  if (!group) return;
+  var items = group.querySelectorAll('.dlall-scope-item');
+  for (var i = 0; i < items.length; i++) items[i].classList.remove('active');
+  if (radio && radio.closest) {
+    var row = radio.closest('.dlall-scope-item');
+    if (row) row.classList.add('active');
+  }
+}
+
+function closeDlAllScope() {
+  var modal = document.getElementById('dlAllScopeModal');
+  if (modal) modal.classList.remove('show');
+}
+
+function confirmDlAllScope() {
+  var picked = document.querySelector('input[name="dlAllScope"]:checked');
+  if (!picked) { showToast('请先选择下载范围', 'warn'); return; }
+  var scope = picked.value || 'all';
+  closeDlAllScope();
+  downloadAllByScope(scope);
+}
+
 async function downloadAllItems() {
   if (batchSubmitting) return;
+  if (typeof userMode !== 'undefined' && userMode) {
+    if (!currentUser || !currentUser.sec_uid) { showToast('请先搜索一个作者', 'warn'); return; }
+    if (!parsedItems.length) { showToast('该作者暂无作品', 'warn'); return; }
+    openDlAllScope();
+    return;
+  }
+  // 普通解析模式：只处理当前列表（按当前类型筛选），不做跨页
   if (!parsedItems.length) { showToast('请先解析链接', 'warn'); return; }
-  var targets = parsedItems.filter(function (it) { return !downloadedSet.has(String(it.aweme_id || '')); });
-  if (!targets.length) { showToast('本次解析的作品均已下载', 'warn'); return; }
+  var targets = visibleItems().filter(function (it) {
+    return !downloadedSet.has(String(it.aweme_id || ''));
+  });
+  if (!targets.length) { showToast('当前范围内的作品均已下载', 'warn'); return; }
+  var kindText = currentTab === 'video' ? '视频' : (currentTab === 'image' ? '图文' : '作品');
   var ok = await askConfirm({
     title: '下载全部',
-    message: '将下载本次解析出的 ' + targets.length + ' 个未下载作品，确认开始？',
+    message: '将下载当前列表中的 ' + targets.length + ' 个未下载' + kindText + '，确认开始？',
     foot: '任务会进入底部下载队列，可在下载任务面板查看进度。',
     okText: '开始下载'
   });
   if (!ok) return;
   await _submitMany(targets, '下载全部');
+}
+
+async function downloadAllByScope(scope) {
+  if (batchSubmitting) return;
+  if (!currentUser || !currentUser.sec_uid) { showToast('请先搜索一个作者', 'warn'); return; }
+  var btn = document.getElementById('downloadAllBtn');
+  if (!btn || btn.dataset.busy === '1') return;
+  var secUid = String(currentUser.sec_uid);
+  var nick = String(currentUser.nickname || '该作者');
+  var scopeLabel = _dlAllScopeLabel(scope);
+
+  batchSubmitting = true;
+  btn.dataset.busy = '1';
+  btn.disabled = true;
+  btn.textContent = '汇总中...';
+  updateSelectedCount();
+
+  var todo = [];
+  var seenIds = {};
+  var scanned = 0;
+  var outOfScope = 0;
+  var skipDownloaded = 0;
+  var exhausted = false;
+  var errorMsg = '';
+
+  var restoreBtn = function () {
+    batchSubmitting = false;
+    delete btn.dataset.busy;
+    btn.disabled = false;
+    btn.textContent = '下载全部';
+    updateSelectedCount();
+  };
+
+  try {
+    try { await refreshDownloadedIndex(); } catch (e) { /* 忽略，服务端仍会原子去重 */ }
+
+    var page = 1;
+    while (todo.length < DL_ALL_LIMIT) {
+      var d = await api('/api/user/posts?sec_uid=' + encodeURIComponent(secUid) +
+        '&page=' + encodeURIComponent(page) + '&count=' + encodeURIComponent(DL_ALL_PAGE_COUNT));
+      scanned = page;
+      var rawItems = (d && Array.isArray(d.items)) ? d.items : [];
+      if (!rawItems.length) { exhausted = true; break; }
+      var served = (d && d.page != null && isFinite(Number(d.page))) ? Number(d.page) : page;
+      for (var i = 0; i < rawItems.length; i++) {
+        var it = normalizeItem(rawItems[i]);
+        var id = String(it.aweme_id || '');
+        if (!id || seenIds[id]) continue;
+        seenIds[id] = true;
+        if (!_dlAllKindMatch(it, scope)) { outOfScope++; continue; }
+        if (downloadedSet.has(id)) { skipDownloaded++; continue; }
+        todo.push(it);
+        if (todo.length >= DL_ALL_LIMIT) break;
+      }
+      // 服务端在深页会把 page 钳回最后一页，继续请求只会重复同一页
+      if (served < page) { exhausted = true; break; }
+      if (!d || !d.has_more) { exhausted = true; break; }
+      if (page >= DL_ALL_MAX_PAGES) break;
+      page++;
+    }
+  } catch (e) {
+    errorMsg = (e && e.message) || '获取作品列表失败';
+  }
+
+  if (errorMsg) {
+    restoreBtn();
+    await askNotice({
+      title: '下载全部',
+      message: '汇总作品失败：' + errorMsg,
+      lines: todo.length ? ['已找到 ' + todo.length + ' 条未下载作品，但汇总未完成，本次未提交下载'] : [],
+      foot: '请稍后重试；若提示风控，请等待一段时间再试。'
+    });
+    return;
+  }
+
+  if (!todo.length) {
+    restoreBtn();
+    var lines = [];
+    var msg;
+    if (exhausted) {
+      if (scope !== 'all' && outOfScope > 0 && skipDownloaded === 0) {
+        msg = '该作者没有可下载的' + scopeLabel + '作品';
+        lines.push('其余 ' + outOfScope + ' 条不在所选范围内');
+      } else {
+        msg = '该作者的' + (scope === 'all' ? '全部作品' : scopeLabel + '作品') + '均已下载';
+        if (skipDownloaded) lines.push('已跳过已下载作品 ' + skipDownloaded + ' 条');
+        if (outOfScope) lines.push('另有 ' + outOfScope + ' 条不在所选范围内');
+      }
+    } else {
+      msg = '已扫描 ' + scanned + ' 页，未找到未下载的' + (scope === 'all' ? '作品' : scopeLabel + '作品');
+      lines.push('本次最多扫描 ' + DL_ALL_MAX_PAGES + ' 页，可稍后重试或换一个范围');
+      if (outOfScope) lines.push('其中 ' + outOfScope + ' 条不在所选范围内');
+      if (skipDownloaded) lines.push('其中 ' + skipDownloaded + ' 条已下载');
+    }
+    await askNotice({ title: '下载全部', message: msg, lines: lines });
+    return;
+  }
+
+  var confirmLines = [];
+  if (outOfScope) confirmLines.push('另有 ' + outOfScope + ' 条不在所选范围内');
+  if (skipDownloaded) confirmLines.push('已跳过已下载作品 ' + skipDownloaded + ' 条');
+  if (!exhausted) {
+    confirmLines.push('已扫描 ' + scanned + ' 页，可能还有更多作品；本次先提交 ' + todo.length + ' 条');
+  }
+  var okStart = await askConfirm({
+    title: '下载全部 · ' + nick,
+    message: (scope === 'all'
+      ? ('将下载该作者的 ' + todo.length + ' 条未下载作品，确认开始？')
+      : ('将下载该作者的 ' + todo.length + ' 条未下载' + scopeLabel + '作品，确认开始？')),
+    lines: confirmLines,
+    foot: '任务会进入底部下载队列，可在下载任务面板查看进度。',
+    okText: '开始下载'
+  });
+  if (!okStart) { restoreBtn(); return; }
+
+  setDownloadPanelOpen(true);
+  startPolling();
+  var stats = await _submitBatchItems(todo, {
+    concurrency: DL_ALL_CONCURRENCY,
+    onProgress: function (done, total) {
+      btn.textContent = '下载中... (' + done + '/' + total + ')';
+    }
+  });
+  restoreBtn();
+  if (stats.ok > 0) setDownloadPanelOpen(true);
+  kickStatusPoll();
+  renderCurrentItems();
+
+  var doneLines = [];
+  if (outOfScope) doneLines.push('不在所选范围：' + outOfScope + ' 条');
+  if (skipDownloaded) doneLines.push('已下载跳过：' + skipDownloaded + ' 条');
+  if (stats.skipped) doneLines.push('提交时跳过（已下载/正在下载）：' + stats.skipped + ' 条');
+  if (stats.failed) doneLines.push('提交失败：' + stats.failed + ' 条');
+  if (!exhausted) doneLines.push('本次最多扫描 ' + DL_ALL_MAX_PAGES + ' 页，可再次点击「下载全部」继续');
+  await askNotice({
+    title: stats.ok > 0 ? '下载已提交' : '没有提交成功',
+    message: stats.ok > 0
+      ? ('已为「' + nick + '」提交 ' + stats.ok + ' 条' + (scope === 'all' ? '' : scopeLabel) + '下载任务')
+      : ('为「' + nick + '」提交' + (scope === 'all' ? '作品' : scopeLabel + '作品') + '下载任务失败'),
+    lines: doneLines,
+    foot: '可在底部「下载任务」面板查看进度。'
+  });
 }
