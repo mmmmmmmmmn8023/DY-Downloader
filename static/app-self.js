@@ -206,11 +206,15 @@ function selfCardHtml(it, source) {
     badge = (typeof fmtDuration === 'function' && it.duration_sec) ? fmtDuration(it.duration_sec) : '视频';
   }
   var link = it.share_url || it.source_url || '';
-  var actions = '';
-  if (link) {
-    actions = '<a class="btn-direct" href="' + escapeAttr(link) + '" target="_blank" rel="noopener">直达</a>' +
-      '<button class="btn-download" data-url="' + escapeAttr(link) + '" data-id="' + escapeAttr(id) + '" data-source="' + escapeAttr(source || '') + '" onclick="selfGoDownload(this.dataset.url, this.dataset.source, this.dataset.id)">下载</button>';
+  var isDl = !!(id && ((typeof downloadedSet !== 'undefined' && downloadedSet.has(id)) || it.downloaded));
+  var direct = link ? '<a class="btn-direct" href="' + escapeAttr(link) + '" target="_blank" rel="noopener">直达</a>' : '';
+  var dlBtn = '';
+  if (isDl) {
+    dlBtn = '<button class="btn-download downloaded" disabled>已下载</button>';
+  } else if (link) {
+    dlBtn = '<button class="btn-download" data-url="' + escapeAttr(link) + '" data-id="' + escapeAttr(id) + '" data-source="' + escapeAttr(source || '') + '" onclick="selfGoDownload(this.dataset.url, this.dataset.source, this.dataset.id)">下载</button>';
   }
+  var actions = (direct || dlBtn) ? (direct + dlBtn) : '';
   return '<div class="self-card" data-id="' + escapeAttr(id) + '">' +
     '<div class="sc-cover-wrap">' + imgHtml + '<span class="sc-duration">' + escapeHtml(badge) + '</span></div>' +
     '<div class="sc-body">' +
@@ -219,6 +223,24 @@ function selfCardHtml(it, source) {
       (actions ? '<div class="dy-actions">' + actions + '</div>' : '') +
     '</div>' +
   '</div>';
+}
+
+// 下载完成后只更新当前视图卡片的「已下载」按钮，不重渲染整页、不丢滚动/翻页位置
+function refreshSelfDownloadedButtons() {
+  var box = document.getElementById('selfContent');
+  if (!box || typeof downloadedSet === 'undefined') return;
+  var cards = box.querySelectorAll('.self-card');
+  for (var i = 0; i < cards.length; i++) {
+    var id = String(cards[i].dataset.id || '');
+    if (!id || !downloadedSet.has(id)) continue;
+    var btn = cards[i].querySelector('.btn-download');
+    if (btn && !btn.classList.contains('downloaded')) {
+      btn.classList.add('downloaded');
+      btn.disabled = true;
+      btn.textContent = '已下载';
+      btn.removeAttribute('onclick');
+    }
+  }
 }
 
 function renderSelfContent() {
@@ -288,6 +310,11 @@ async function openSelfView() {
   }
   renderSelfHeader();
   renderSelfContent();
+  if (typeof refreshDownloadedIndex === 'function') {
+    refreshDownloadedIndex().then(function () {
+      if (selfViewOpen) refreshSelfDownloadedButtons();
+    }).catch(function () {});
+  }
   if (!selfProfile && !selfProfileLoading) {
     await loadSelfProfile(false);
   }
@@ -388,14 +415,24 @@ async function loadSelfPage(page) {
 async function selfGoDownload(url, source, awemeId) {
   url = String(url || '').trim();
   if (!url) return;
+  var id = String(awemeId || '');
   try {
     var d = await api('/api/download', {
-      method: 'POST', body: JSON.stringify({ url: url, force: false, source: source || '', aweme_id: String(awemeId || '') })
+      method: 'POST', body: JSON.stringify({ url: url, force: false, source: source || '', aweme_id: id })
     });
-    if (d && d.already_downloaded) { showToast('该作品已下载过', 'warn'); return; }
-    if (d && d.already_active) { showToast('已有相同下载任务在进行', 'warn'); return; }
+    if (d && d.already_downloaded) {
+      if (id && typeof downloadedSet !== 'undefined') downloadedSet.add(id);
+      showToast('该作品已下载过', 'warn');
+      refreshSelfDownloadedButtons();
+      return;
+    }
+    if (d && d.already_active) {
+      showToast('已有相同下载任务在进行', 'warn');
+      if (typeof setDownloadPanelOpen === 'function') setDownloadPanelOpen(true);
+      if (typeof kickStatusPoll === 'function') kickStatusPoll();
+      return;
+    }
     showToast('已加入下载队列');
-    closeSelfView();
     if (typeof setDownloadPanelOpen === 'function') setDownloadPanelOpen(true);
     if (typeof kickStatusPoll === 'function') kickStatusPoll();
   } catch (e) {

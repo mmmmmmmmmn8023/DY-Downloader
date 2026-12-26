@@ -149,6 +149,7 @@ async function pollStatus() {
     renderDownloadPanel();
     if (newDone) {
       await refreshDownloadedIndex();
+      if (typeof refreshSelfDownloadedButtons === 'function') refreshSelfDownloadedButtons();
       if (parsedItems.length) renderCurrentItems();
       var hv = document.getElementById('historyView');
       if (hv && !hv.classList.contains('hidden') && typeof loadHistoryPage === 'function') {
