@@ -1,0 +1,210 @@
+# -*- coding: utf-8 -*-
+"""抖音扫码登录 Playwright worker 子进程。
+
+stdout 逐行输出 JSON 事件（父进程按行读取）：
+  {"type":"qr","image":"<base64 PNG>","expires_in":56}
+  {"type":"status","status":"scanned"|"confirmed","message":"..."}
+  {"type":"success","cookie":"name=value; ..."}
+  {"type":"expired","message":"..."}
+  {"type":"error","error":"..."}
+
+由 dy/douyin/qr_login.py 用 Playwright 环境的 Python 启动；
+Cookie 只通过 stdout 交给父进程写入配置，不写日志、不打印到 stderr。
+"""
+from __future__ import annotations
+
+import json
+import re
+import sys
+import time
+
+USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0"
+)
+LAUNCH_ARGS = ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage"]
+VIEWPORT = {"width": 1440, "height": 900}
+LOGIN_URL = "https://www.douyin.com/user/self"
+LOGIN_READY_TIMEOUT = 35.0   # 等待登录层/二维码
+QR_HARD_TIMEOUT = 150.0      # 二维码生成后最长等待扫码时间
+
+
+def _emit(obj):
+    try:
+        sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+    except Exception:
+        pass
+
+
+def _safe_error(exc):
+    text = str(exc or "").replace("\r", " ").replace("\n", " ").strip()
+    text = re.sub(r"(https?://[^\s?]+)\?[^\s]+", r"\1?<redacted>", text)
+    return (text or exc.__class__.__name__)[:240]
+
+
+def _cookie_header(context):
+    """拼接抖音登录 Cookie 头（仅 douyin.com 域，同名优先 path=/）。"""
+    try:
+        cookies = context.cookies()
+    except Exception:
+        return ""
+    picked = {}
+    for c in cookies:
+        try:
+            name = str(c.get("name") or "").strip()
+            value = str(c.get("value") or "")
+            domain = str(c.get("domain") or "").lower().lstrip(".")
+            path = str(c.get("path") or "/")
+            if not name or not value:
+                continue
+            if not (domain == "douyin.com" or domain.endswith(".douyin.com")):
+                continue
+            if name not in picked or path == "/":
+                picked[name] = value
+        except Exception:
+            continue
+    if not picked:
+        return ""
+    return "; ".join("%s=%s" % (k, picked[k]) for k in picked)
+
+
+def main():
+    state = {"qr_seen": False, "expires_at": 0.0, "last_status": "new"}
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception as e:
+        _emit({"type": "error", "error": "服务端未安装 Playwright：%s" % _safe_error(e)})
+        return
+    with sync_playwright() as p:
+        browser = None
+        try:
+            browser = p.chromium.launch(headless=True, args=LAUNCH_ARGS)
+            context = browser.new_context(
+                user_agent=USER_AGENT, viewport=VIEWPORT, locale="zh-CN")
+            page = context.new_page()
+
+            def route_block(route):
+                try:
+                    if route.request.resource_type in ("image", "media", "font"):
+                        route.abort()
+                    else:
+                        route.continue_()
+                except Exception:
+                    pass
+            page.route("**/*", route_block)
+
+            def on_response(resp):
+                try:
+                    url = resp.url
+                except Exception:
+                    return
+                if "/passport/web/get_qrcode/" in url:
+                    try:
+                        data = resp.json() or {}
+                    except Exception:
+                        return
+                    d = data.get("data") or {}
+                    qr = str(d.get("qrcode") or "").strip()
+                    err = d.get("error_code")
+                    if not qr:
+                        _emit({"type": "error", "error": "抖音返回空二维码%s" % (
+                            ("（error_code=%s）" % err) if err is not None else "")})
+                        return
+                    now = time.time()
+                    expires_in = 60
+                    try:
+                        exp = int(d.get("expire_time") or 0)
+                        if exp > now:
+                            expires_in = max(5, min(180, int(exp - now)))
+                    except Exception:
+                        pass
+                    state["qr_seen"] = True
+                    state["expires_at"] = now + expires_in
+                    _emit({"type": "qr", "image": qr, "expires_in": expires_in})
+                elif "/passport/web/check_qrconnect/" in url:
+                    try:
+                        data = resp.json() or {}
+                    except Exception:
+                        return
+                    d = data.get("data") or {}
+                    if d.get("error_code") not in (0, None):
+                        return
+                    raw = str(d.get("status") or "").strip().lower()
+                    if raw in ("new", ""):
+                        return
+                    st = "confirmed" if raw in (
+                        "confirmed", "success", "confirm", "logined", "login") else "scanned"
+                    if st != state["last_status"]:
+                        state["last_status"] = st
+                        _emit({
+                            "type": "status",
+                            "status": st,
+                            "message": ("已扫码，请在手机上确认登录"
+                                        if st == "scanned" else "已确认，正在完成登录"),
+                        })
+
+            page.on("response", on_response)
+            try:
+                page.goto(LOGIN_URL, wait_until="commit", timeout=25000)
+            except Exception:
+                pass
+
+            start = time.time()
+            clicked = False
+            while time.time() - start < LOGIN_READY_TIMEOUT and not state["qr_seen"]:
+                try:
+                    page.wait_for_timeout(250)
+                except Exception:
+                    pass
+                if not clicked and (time.time() - start) > 10:
+                    try:
+                        el = page.get_by_text("登录", exact=True).first
+                        if el.count() > 0 and el.is_visible():
+                            box = el.bounding_box()
+                            if box:
+                                page.mouse.click(box["x"] + box["width"] / 2,
+                                                 box["y"] + box["height"] / 2)
+                                clicked = True
+                    except Exception:
+                        pass
+            if not state["qr_seen"]:
+                _emit({"type": "error", "error": "未能获取到抖音登录二维码，请稍后重试"})
+                return
+
+            hard_end = time.time() + QR_HARD_TIMEOUT
+            while time.time() < hard_end:
+                try:
+                    page.wait_for_timeout(400)
+                except Exception:
+                    pass
+                try:
+                    names = {str(c.get("name") or "") for c in context.cookies()
+                             if c.get("value")}
+                except Exception:
+                    names = set()
+                if "sessionid" in names or "sid_tt" in names:
+                    try:
+                        page.wait_for_timeout(900)
+                    except Exception:
+                        pass
+                    ck = _cookie_header(context)
+                    if ck:
+                        _emit({"type": "success", "cookie": ck})
+                        return
+                if state["expires_at"] and time.time() > state["expires_at"] + 1:
+                    _emit({"type": "expired", "message": "二维码已过期，请点击刷新"})
+                    return
+            _emit({"type": "expired", "message": "二维码已过期，请点击刷新"})
+        except Exception as e:
+            _emit({"type": "error", "error": "扫码登录浏览器异常：%s" % _safe_error(e)})
+        finally:
+            try:
+                if browser is not None:
+                    browser.close()
+            except Exception:
+                pass
+
+
+if __name__ == "__main__":
+    main()

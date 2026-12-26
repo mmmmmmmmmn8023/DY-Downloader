@@ -184,9 +184,11 @@ file_template   = {title}-{author}-{id}
 
 ### 登录与 Cookie
 
-DYD 使用抖音 Cookie（无扫码登录）：浏览器登录抖音后从开发者工具复制 Cookie，粘贴到
-「账号设置 → Cookie」保存。Cookie 失效时接口会提示错误，到页面重新填写即可。
-Cookie 只保存在数据库配置中，接口不会明文返回。
+DYD 支持**扫码登录**和手动粘贴 Cookie：
+
+- 扫码登录：在 Cookie 门禁或「设置 → 账号设置 → 抖音 Cookie」点击「扫码登录」，用抖音 App 扫描二维码并在手机上确认；服务端使用 Playwright/Chromium 打开抖音登录层、自动校验登录状态并保存 Cookie（本地版 `start.bat` 会自动安装 Chromium，服务器版需已安装 Playwright 浏览器）。
+- 手动 Cookie：浏览器登录抖音后从开发者工具复制整段 Cookie，粘贴到「账号设置 → Cookie」保存。
+- Cookie 失效时接口会提示错误，重新扫码或重新填写即可；Cookie 只保存在数据库配置中，接口不会明文返回。
 
 ## 解析与下载流程
 
@@ -262,6 +264,7 @@ Cookie 只保存在数据库配置中，接口不会明文返回。
 - 任务队列持久化（重启自动恢复）
 - 百度网盘同步、设置/记录备份、云端恢复
 - 单用户登录鉴权（PBKDF2 + HMAC 令牌）、改密、本地备份导出/导入
+- 抖音扫码登录：服务端 Playwright 打开抖音登录层获取二维码，App 扫码确认后自动校验并保存 Cookie
 - 移动端优先单页界面
 
 ## HTTP API
@@ -273,6 +276,7 @@ Cookie 只保存在数据库配置中，接口不会明文返回。
 - **GET**：`/api/status` `/api/history` `/api/auto/status` `/api/sync/status` `/api/live/status` `/api/config` `/api/thumbnail` 等
 - **POST**：`/api/resolve` `/api/download` `/api/retry` `/api/cancel` `/api/auto/users` `/api/auto/check` 等
 - **我的列表移除**：`POST /api/self/likes/remove`、`POST /api/self/favorites/remove`（`{aweme_id, aweme_type}`），调用抖音取消点赞/取消收藏接口
+- **扫码登录**：`POST /api/qr/generate`（返回 base64 二维码与会话 ID）、`POST /api/qr/poll`（轮询状态，成功时服务端校验并保存 Cookie）、`POST /api/qr/cancel`
 - **写接口**校验同源（Origin/Referer），防跨站请求；请求体上限 4MB。
 
 ## 常见问题

@@ -783,3 +783,168 @@ async function openUserBySecUid(sec_uid) {
   await loadUserPage(1);
   if (seq === searchSeq && btn) { btn.disabled = false; btn.textContent = '搜索'; }
 }
+
+// ==================== 抖音扫码登录 ====================
+var _qrSession = null;
+var _qrTimer = null;
+var _qrPolling = false;
+var _qrBusy = false;
+var _qrExpireAt = 0;
+var _qrImage = '';
+
+function _qrSetStatus(text) {
+  var el = document.getElementById('qrStatus');
+  if (el) el.textContent = text || '';
+}
+
+function _qrSetImage(b64) {
+  b64 = String(b64 || '').trim();
+  if (!b64) return;
+  _qrImage = b64;
+  var img = document.getElementById('qrImage');
+  if (img) {
+    img.src = 'data:image/png;base64,' + b64;
+    img.style.display = 'block';
+  }
+  var ph = document.getElementById('qrPlaceholder');
+  if (ph) ph.style.display = 'none';
+}
+
+function stopQrPolling() {
+  _qrPolling = false;
+  if (_qrTimer) { clearTimeout(_qrTimer); _qrTimer = null; }
+}
+
+function openQrLogin() {
+  var modal = document.getElementById('qrLoginModal');
+  if (!modal) return;
+  modal.classList.add('show');
+  startQrLogin();
+}
+
+async function startQrLogin() {
+  if (_qrBusy) return;
+  var modal = document.getElementById('qrLoginModal');
+  if (!modal || !modal.classList.contains('show')) return;
+  stopQrPolling();
+  _qrBusy = true;
+  var oldSid = _qrSession;
+  _qrSession = null;
+  _qrImage = '';
+  if (oldSid) {
+    try {
+      api('/api/qr/cancel', { method: 'POST', body: JSON.stringify({ session_id: oldSid }) }).catch(function () {});
+    } catch (e) {}
+  }
+  var img = document.getElementById('qrImage');
+  if (img) { img.removeAttribute('src'); img.style.display = 'none'; }
+  var ph = document.getElementById('qrPlaceholder');
+  if (ph) ph.style.display = 'flex';
+  var phText = document.getElementById('qrPlaceholderText');
+  if (phText) phText.textContent = '正在生成二维码…';
+  var expEl = document.getElementById('qrExpire');
+  if (expEl) expEl.textContent = '';
+  _qrSetStatus('正在生成二维码，请稍候…');
+  var refreshBtn = document.getElementById('qrRefreshBtn');
+  if (refreshBtn) refreshBtn.disabled = true;
+  try {
+    var d = await api('/api/qr/generate', { method: 'POST', body: JSON.stringify({}) });
+    if (!d || !d.ok || !d.image) throw new Error((d && d.error) || '生成二维码失败');
+    if (!modal.classList.contains('show')) {
+      try { api('/api/qr/cancel', { method: 'POST', body: JSON.stringify({ session_id: d.session_id || '' }) }).catch(function () {}); } catch (e) {}
+      return;
+    }
+    _qrSession = d.session_id || '';
+    _qrSetImage(d.image);
+    _qrExpireAt = Date.now() + (Number(d.expires_in) || 60) * 1000;
+    _qrSetStatus('请使用抖音 App 扫描二维码');
+    var left = Math.max(0, Math.round((_qrExpireAt - Date.now()) / 1000));
+    if (expEl) expEl.textContent = '二维码有效期约 ' + left + ' 秒';
+    scheduleQrPoll();
+  } catch (e) {
+    var msg = (e && e.message) || '生成二维码失败';
+    if (ph) ph.style.display = 'flex';
+    if (phText) phText.textContent = msg;
+    _qrSetStatus(msg);
+  } finally {
+    _qrBusy = false;
+    if (refreshBtn) refreshBtn.disabled = false;
+  }
+}
+
+function scheduleQrPoll() {
+  stopQrPolling();
+  _qrPolling = true;
+  var run = async function () {
+    if (!_qrPolling || !_qrSession) return;
+    var sid = _qrSession;
+    try {
+      var d = await api('/api/qr/poll', { method: 'POST', body: JSON.stringify({ session_id: sid }) });
+      if (!_qrPolling || _qrSession !== sid) return;
+      var expEl = document.getElementById('qrExpire');
+      if (!d || d.ok === false) {
+        _qrSetStatus((d && (d.message || d.error)) || '二维码已失效，请点击刷新');
+        stopQrPolling();
+        return;
+      }
+      var st = d.status || '';
+      if (d.image && d.image !== _qrImage) _qrSetImage(d.image);
+      if (typeof d.expires_in === 'number' && d.expires_in > 0) {
+        _qrExpireAt = Date.now() + d.expires_in * 1000;
+        if (expEl) expEl.textContent = '二维码有效期约 ' + d.expires_in + ' 秒';
+      }
+      if (st === 'success') {
+        stopQrPolling();
+        _qrSession = null;
+        _qrSetStatus('登录成功，正在进入…');
+        var modal = document.getElementById('qrLoginModal');
+        if (modal) modal.classList.remove('show');
+        showToast('扫码登录成功');
+        if (typeof hideCookieGate === 'function') hideCookieGate();
+        setTimeout(function () { try { location.reload(); } catch (e) {} }, 400);
+        return;
+      }
+      if (st === 'waiting') _qrSetStatus(d.message || '请使用抖音 App 扫描二维码');
+      else if (st === 'scanned') _qrSetStatus(d.message || '已扫码，请在手机上确认登录');
+      else if (st === 'confirmed') _qrSetStatus(d.message || '已确认，正在保存登录状态…');
+      else if (st === 'expired') {
+        _qrSetStatus(d.message || '二维码已过期，请点击刷新');
+        if (expEl) expEl.textContent = '';
+        stopQrPolling();
+        return;
+      } else if (st === 'error') {
+        _qrSetStatus(d.message || d.error || '扫码登录失败');
+        stopQrPolling();
+        return;
+      } else {
+        _qrSetStatus(d.message || '等待扫码…');
+      }
+      var left = Math.max(0, Math.round((_qrExpireAt - Date.now()) / 1000));
+      if (expEl && st === 'waiting') expEl.textContent = '二维码有效期约 ' + left + ' 秒';
+      _qrTimer = setTimeout(run, 1500);
+    } catch (e) {
+      if (!_qrPolling || _qrSession !== sid) return;
+      _qrTimer = setTimeout(run, 2500);
+    }
+  };
+  _qrTimer = setTimeout(run, 1200);
+}
+
+function closeQrLogin() {
+  stopQrPolling();
+  var sid = _qrSession;
+  _qrSession = null;
+  _qrImage = '';
+  var modal = document.getElementById('qrLoginModal');
+  if (modal) modal.classList.remove('show');
+  try {
+    api('/api/qr/cancel', { method: 'POST', body: JSON.stringify(sid ? { session_id: sid } : {}) }).catch(function () {});
+  } catch (e) {}
+  var img = document.getElementById('qrImage');
+  if (img) { img.removeAttribute('src'); img.style.display = 'none'; }
+  var ph = document.getElementById('qrPlaceholder');
+  if (ph) ph.style.display = 'flex';
+  _qrSetStatus('');
+  var expEl = document.getElementById('qrExpire');
+  if (expEl) expEl.textContent = '';
+}

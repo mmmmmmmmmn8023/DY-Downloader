@@ -36,6 +36,8 @@
 !/dy/douyin/parser.py
 !/dy/douyin/user.py
 !/dy/douyin/webclient.py
+!/dy/douyin/qr_login.py
+!/dy/douyin/qr_worker.py
 
 # ---- dy/douyin/sign/ 抖音签名实现 ----
 !/dy/douyin/sign/
