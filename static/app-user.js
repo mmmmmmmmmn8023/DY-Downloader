@@ -422,6 +422,7 @@ function renderFavUps() {
     box.innerHTML = '<span class="fav-up-empty">还没有收藏的作者，搜索后点「收藏当前」即可加入</span>';
     _updateFavUpMore();
     updateUserActionButtons();
+    if (typeof refreshSelfFavButtons === 'function') refreshSelfFavButtons();
     return;
   }
   box.innerHTML = favUps.map(function (u) {
@@ -442,6 +443,7 @@ function renderFavUps() {
   }).join('');
   _updateFavUpMore();
   updateUserActionButtons();
+  if (typeof refreshSelfFavButtons === 'function') refreshSelfFavButtons();
 }
 
 function _updateFavUpMore() {
@@ -475,14 +477,34 @@ function addFavCurrent() {
   if (!info || !info.sec_uid) { showToast('当前没有可收藏的作者', 'warn'); return false; }
   var sec = String(info.sec_uid);
   var existed = favUps.some(function (u) { return String(u.sec_uid) === sec; });
+  var entry = addFavUpEntry(sec, info.nickname, info.avatar, existed);
+  showToast(existed ? ('已置顶 · ' + entry.nickname) : ('已收藏 · ' + entry.nickname));
+  return true;
+}
+
+function isFavUp(sec_uid) {
+  var sec = String(sec_uid || '').trim();
+  if (!sec) return false;
+  return favUps.some(function (u) { return String(u.sec_uid) === sec; });
+}
+
+function addFavUpEntry(sec, nickname, avatar, existed) {
   favUps = favUps.filter(function (u) { return String(u.sec_uid) !== sec; });
-  var entry = { sec_uid: sec, nickname: info.nickname || '抖音作者', avatar: info.avatar || '' };
+  var entry = { sec_uid: sec, nickname: nickname || '抖音作者', avatar: avatar || '' };
   if (existed) favUps.unshift(entry); else favUps.push(entry);
   if (favUps.length > FAV_UPS_LIMIT) favUps = favUps.slice(favUps.length - FAV_UPS_LIMIT);
   persistFavUps();
   renderFavUps();
-  showToast(existed ? ('已置顶 · ' + entry.nickname) : ('已收藏 · ' + entry.nickname));
-  return true;
+  return entry;
+}
+
+// 点赞/收藏列表卡片上的「收藏作者」按钮：加入常用作者，已收藏时走移除确认
+function toggleFavUpAuthor(sec_uid, nickname, avatar) {
+  var sec = String(sec_uid || '').trim();
+  if (!sec) { showToast('当前没有可收藏的作者', 'warn'); return; }
+  if (isFavUp(sec)) { removeFavUp(sec); return; }
+  var entry = addFavUpEntry(sec, nickname, avatar, false);
+  showToast('已收藏 · ' + entry.nickname);
 }
 
 function removeFavUp(sec_uid) {

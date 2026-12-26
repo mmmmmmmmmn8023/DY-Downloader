@@ -215,14 +215,42 @@ function selfCardHtml(it, source) {
     dlBtn = '<button class="btn-download" data-url="' + escapeAttr(link) + '" data-id="' + escapeAttr(id) + '" data-source="' + escapeAttr(source || '') + '" onclick="selfGoDownload(this.dataset.url, this.dataset.source, this.dataset.id)">下载</button>';
   }
   var actions = (direct || dlBtn) ? (direct + dlBtn) : '';
+  // 收藏作者：加入/移出「常用作者」（与顶部「收藏当前」同一份 favUps）
+  var sec = String(it.sec_uid || '');
+  var isFav = !!(sec && typeof isFavUp === 'function' && isFavUp(sec));
+  var favBtn = sec
+    ? '<button class="btn-favup sc-fav-btn' + (isFav ? ' added' : '') + '" data-fav-sec="' + escapeAttr(sec) +
+      '" data-fav-name="' + escapeAttr(author) + '" data-fav-avatar="' + escapeAttr(String(it.avatar || '')) +
+      '" onclick="selfToggleFavAuthor(this)" title="' + escapeAttr(isFav ? '点击从常用作者移除' : '把作者加入常用作者') + '">' +
+      (isFav ? '已收藏' : '收藏作者') + '</button>'
+    : '';
   return '<div class="self-card" data-id="' + escapeAttr(id) + '">' +
     '<div class="sc-cover-wrap">' + imgHtml + '<span class="sc-duration">' + escapeHtml(badge) + '</span></div>' +
     '<div class="sc-body">' +
       '<div class="sc-title" title="' + escapeAttr(title) + '">' + escapeHtml(title) + '</div>' +
-      '<div class="sc-owner">@' + escapeHtml(author) + coopBadge + '</div>' +
+      '<div class="sc-owner"><span class="sc-owner-name">@' + escapeHtml(author) + '</span>' + coopBadge + favBtn + '</div>' +
       (actions ? '<div class="dy-actions">' + actions + '</div>' : '') +
     '</div>' +
   '</div>';
+}
+
+function selfToggleFavAuthor(btn) {
+  if (!btn || typeof toggleFavUpAuthor !== 'function') return;
+  toggleFavUpAuthor(btn.dataset.favSec || '', btn.dataset.favName || '', btn.dataset.favAvatar || '');
+}
+
+// 常用作者变化后，原地刷新当前「我的抖音」卡片上的收藏按钮状态（不重渲染、不丢滚动）
+function refreshSelfFavButtons() {
+  var box = document.getElementById('selfContent');
+  if (!box) return;
+  var btns = box.querySelectorAll('.sc-fav-btn');
+  for (var i = 0; i < btns.length; i++) {
+    var sec = btns[i].dataset.favSec || '';
+    var on = !!(sec && typeof isFavUp === 'function' && isFavUp(sec));
+    btns[i].classList.toggle('added', on);
+    btns[i].textContent = on ? '已收藏' : '收藏作者';
+    btns[i].title = on ? '点击从常用作者移除' : '把作者加入常用作者';
+  }
 }
 
 // 下载完成后只更新当前视图卡片的「已下载」按钮，不重渲染整页、不丢滚动/翻页位置
