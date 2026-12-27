@@ -108,6 +108,56 @@ function updateUserActionButtons() {
 // ==================== 抖音 Cookie ====================
 var _cookieVerifyBusy = false;
 var _cookieGateBusy = false;
+var _cookieHas = false;
+var _cookieNavState = 'empty';
+var _cookieNavText = '未设置 Cookie';
+var _cookieLastNotifyState = '';
+var _cookieWatchTimer = null;
+
+function _cookieResultInfo(d) {
+  var valid = !!(d && d.valid);
+  var reason = String((d && d.reason) || (valid ? 'ok' : 'expired'));
+  var msg = (d && d.message) ? String(d.message) : (valid ? 'Cookie 有效' : 'Cookie 无效或已过期');
+  var state, text;
+  if (valid) {
+    state = 'ok'; text = 'Cookie 有效';
+  } else if (reason === 'empty') {
+    state = 'empty'; text = '未设置 Cookie';
+  } else if (reason === 'expired') {
+    state = 'warn'; text = 'Cookie 已过期，请重新设置';
+  } else if (reason === 'blocked') {
+    state = 'warn'; text = '验证受限（风控/网络），功能仍可用';
+  } else {
+    state = 'checking'; text = '已设置（验证失败）';
+  }
+  return { valid: valid, reason: reason, msg: msg, state: state, text: text };
+}
+
+function _applyCookieCheckState(d, opts) {
+  opts = opts || {};
+  var info = _cookieResultInfo(d);
+  _cookieHas = info.state !== 'empty';
+  setCookieNavState(info.state, info.text);
+  var statusEl = document.getElementById('cookieStatus');
+  if (statusEl) statusEl.title = info.msg;
+  var st = document.getElementById('cookieVerifyStatus');
+  if (st) {
+    if (info.state === 'empty') st.textContent = '未设置 Cookie';
+    else if (info.state === 'ok') st.textContent = info.msg;
+    else st.textContent = info.text;
+  }
+  if (opts.notify !== false) {
+    if (opts.toastOnChange) {
+      if (info.state !== _cookieLastNotifyState && info.state !== 'checking') {
+        showToast(info.valid ? info.msg : info.text, info.valid ? 'ok' : 'warn');
+      }
+    } else {
+      showToast(info.valid ? info.msg : info.text, info.valid ? 'ok' : 'warn');
+    }
+  }
+  _cookieLastNotifyState = info.state;
+  return info;
+}
 
 function showCookieGate(msg) {
   var gate = document.getElementById('cookieGate');
@@ -123,6 +173,9 @@ function showCookieGate(msg) {
   var st = document.getElementById('cookieGateStatus');
   if (st && !_cookieGateBusy && (!st.textContent || st.textContent.indexOf('正在读取') === 0)) {
     st.textContent = '请粘贴抖音 Cookie 后点击「保存并验证」';
+  }
+  if (_cookieHas && _cookieNavState !== 'warn') {
+    setCookieNavState('warn', 'Cookie 需要更新');
   }
   setTimeout(function () {
     var inp = document.getElementById('gateCookieInput');
@@ -142,36 +195,60 @@ function hideCookieGate() {
 }
 
 async function ensureCookieGate() {
+  var info;
   try {
-    var info = await api('/api/cookie');
-    var has = !!(info && info.has_cookie);
-    if (!has) {
-      showCookieGate('DYD 所有功能都需要抖音 Cookie，当前未设置 Cookie。请粘贴浏览器中的完整 Cookie 并保存验证。');
-      var st0 = document.getElementById('cookieGateStatus');
-      if (st0) st0.textContent = '请粘贴抖音 Cookie 后点击「保存并验证」';
-      return false;
-    }
-    var st = document.getElementById('cookieGateStatus');
-    if (st) st.textContent = '正在验证 Cookie…';
+    info = await api('/api/cookie');
+  } catch (e) {
+    _cookieHas = false;
+    setCookieNavState('checking', 'Cookie 状态读取失败');
+    showToast('读取 Cookie 状态失败：' + ((e && e.message) || '网络异常'), 'warn');
+    return true;
+  }
+  var has = !!(info && info.has_cookie);
+  _cookieHas = has;
+  if (!has) {
+    setCookieNavState('empty', '未设置 Cookie');
+    showCookieGate('DYD 所有功能都需要抖音 Cookie，当前未设置 Cookie。请粘贴浏览器中的完整 Cookie 并保存验证。');
+    var st0 = document.getElementById('cookieGateStatus');
+    if (st0) st0.textContent = '请粘贴抖音 Cookie 后点击「保存并验证」';
+    return false;
+  }
+  setCookieNavState('checking', '验证中…');
+  var st = document.getElementById('cookieGateStatus');
+  if (st) st.textContent = '正在验证 Cookie…';
+  try {
     var res = await api('/api/cookie/check', { method: 'POST', body: JSON.stringify({}) });
-    if (res && res.valid) {
+    if (res && res.ok === false) throw new Error(res.error || 'Cookie 校验失败');
+    var cinfo = _applyCookieCheckState(res, { notify: false });
+    if (cinfo.valid) {
       hideCookieGate();
-      setCookieNavState(true, 'Cookie 有效');
       if (typeof loadSelfProfile === 'function') {
         try { loadSelfProfile(false); } catch (e) {}
       }
       return true;
     }
-    var msg = (res && res.message) ? String(res.message) : 'Cookie 无效或已过期';
-    showCookieGate('已保存的 Cookie 不可用：' + msg + '。请重新粘贴有效的抖音 Cookie。');
-    if (st) st.textContent = 'Cookie 不可用：' + msg;
-    return false;
+    if (cinfo.reason === 'empty') {
+      showCookieGate('当前未设置 Cookie。请粘贴浏览器中的完整 Cookie 并保存验证。');
+      var gst = document.getElementById('cookieGateStatus');
+      if (gst) gst.textContent = '请粘贴抖音 Cookie 后点击「保存并验证」';
+      return false;
+    }
+    // 过期只变橙灯并提示；接口返回 403 时再弹门禁，避免网络/风控异常把整页锁死
+    if (cinfo.reason === 'expired') {
+      showToast('Cookie 已过期，请重新设置', 'warn');
+    } else if (cinfo.reason === 'blocked') {
+      showToast('Cookie 校验受限（风控/网络），功能仍可用', 'warn');
+    } else {
+      showToast('Cookie 校验暂时失败，功能可能受限', 'warn');
+    }
+    return true;
   } catch (e) {
     var msg2 = (e && e.message) || 'Cookie 校验失败';
-    showCookieGate('Cookie 校验失败：' + msg2 + '。请检查网络后重试或重新粘贴 Cookie。');
+    setCookieNavState('checking', '已设置（验证失败）');
     var st2 = document.getElementById('cookieGateStatus');
     if (st2) st2.textContent = '校验失败：' + msg2;
-    return false;
+    showToast('Cookie 校验暂时失败，功能可能受限', 'warn');
+    return true;
   }
 }
 
@@ -196,10 +273,20 @@ async function gateSaveAndVerify() {
     if (input) input.value = '';
     if (st) st.textContent = 'Cookie 已保存，正在验证登录状态…';
     var r = await api('/api/cookie/check', { method: 'POST', body: JSON.stringify({}) });
-    if (!r || !r.valid) throw new Error((r && r.message) || 'Cookie 无效或已过期');
-    if (st) st.textContent = (r.message || 'Cookie 有效') + '，正在进入…';
-    showToast('Cookie 有效，正在进入…');
-    setTimeout(function () { try { location.reload(); } catch (e) {} }, 250);
+    if (r && r.valid) {
+      if (st) st.textContent = (r.message || 'Cookie 有效') + '，正在进入…';
+      showToast('Cookie 有效，正在进入…');
+      setTimeout(function () { try { location.reload(); } catch (e) {} }, 250);
+    } else {
+      var reason = String((r && r.reason) || 'expired');
+      if (reason === 'blocked' || reason === 'error') {
+        if (st) st.textContent = 'Cookie 已保存，但校验受限（风控/网络），正在进入…';
+        showToast('Cookie 已保存，校验受限，功能可能受限', 'warn');
+        setTimeout(function () { try { location.reload(); } catch (e) {} }, 250);
+      } else {
+        throw new Error((r && r.message) || 'Cookie 无效或已过期');
+      }
+    }
   } catch (e) {
     if (st) st.textContent = '验证失败：' + ((e && e.message) || 'Cookie 无效');
     showToast((e && e.message) || 'Cookie 无效', 'err');
@@ -226,8 +313,17 @@ async function retryCookieGateVerify() {
       showToast('Cookie 有效，正在进入…');
       setTimeout(function () { try { location.reload(); } catch (e) {} }, 250);
     } else {
+      var reason = String((r && r.reason) || 'expired');
       var msg = (r && r.message) || 'Cookie 无效或已过期';
-      if (st) st.textContent = 'Cookie 不可用：' + msg;
+      if (reason === 'blocked' || reason === 'error') {
+        if (st) st.textContent = 'Cookie 校验受限，正在进入…';
+        showToast('Cookie 校验受限，功能可能受限', 'warn');
+        setTimeout(function () { try { location.reload(); } catch (e) {} }, 250);
+      } else if (reason === 'empty') {
+        if (st) st.textContent = '未设置 Cookie，请粘贴抖音 Cookie 后保存';
+      } else {
+        if (st) st.textContent = 'Cookie 不可用：' + msg;
+      }
     }
   } catch (e) {
     if (st) st.textContent = '验证失败：' + ((e && e.message) || '未知错误');
@@ -238,11 +334,19 @@ async function retryCookieGateVerify() {
   }
 }
 
-function setCookieNavState(has, text) {
+function setCookieNavState(state, text) {
   var statusEl = document.getElementById('cookieStatus');
   var txt = document.getElementById('cookieStatusText');
-  if (statusEl) statusEl.setAttribute('data-state', has ? 'ok' : 'empty');
-  if (txt) txt.textContent = text || (has ? '已设置 Cookie' : '未设置 Cookie');
+  if (state !== 'empty' && state !== 'checking' && state !== 'ok' && state !== 'warn') {
+    state = state ? 'ok' : 'empty';
+  }
+  _cookieNavState = state;
+  _cookieNavText = text || ({ empty: '未设置 Cookie', checking: '验证中…', ok: 'Cookie 有效', warn: 'Cookie 需更新' }[state] || '');
+  if (statusEl) {
+    statusEl.setAttribute('data-state', state);
+    statusEl.title = _cookieNavText;
+  }
+  if (txt) txt.textContent = _cookieNavText;
 }
 
 async function refreshCookieStatus() {
@@ -250,9 +354,20 @@ async function refreshCookieStatus() {
     var d = await api('/api/cookie');
     if (d && d.ok !== false) {
       var has = !!d.has_cookie;
-      setCookieNavState(has, has ? '已设置 Cookie' : '未设置 Cookie');
+      _cookieHas = has;
       var st = document.getElementById('cookieVerifyStatus');
-      if (st && !_cookieVerifyBusy) st.textContent = has ? '已保存 Cookie（不回显）' : '未设置 Cookie';
+      if (!has) {
+        setCookieNavState('empty', '未设置 Cookie');
+        _cookieLastNotifyState = 'empty';
+        if (st && !_cookieVerifyBusy) st.textContent = '未设置 Cookie';
+      } else if (_cookieNavState === 'empty' || !_cookieNavState) {
+        setCookieNavState('checking', '已设置·验证中');
+        if (st && !_cookieVerifyBusy) st.textContent = '已保存 Cookie（待验证）';
+      } else if (st && !_cookieVerifyBusy) {
+        if (_cookieNavState === 'ok') st.textContent = 'Cookie 有效（已保存，不回显）';
+        else if (_cookieNavState === 'warn') st.textContent = '已保存 Cookie，但当前校验异常';
+        else st.textContent = '已保存 Cookie（待验证）';
+      }
       if (typeof onCookieStatusRefreshed === 'function') onCookieStatusRefreshed(has);
     }
   } catch (e) {
@@ -272,10 +387,18 @@ async function saveCookie() {
     var d = await api('/api/cookie', { method: 'POST', body: JSON.stringify({ cookie: val }) });
     if (d && d.ok === false) throw new Error(d.error || '保存失败');
     if (input) input.value = '';
-    if (st) st.textContent = '已保存 Cookie（不回显）';
+    _cookieHas = true;
+    setCookieNavState('checking', '验证中…');
+    if (st) st.textContent = 'Cookie 已保存，正在验证…';
     if (typeof resetSelfData === 'function') resetSelfData();
-    await refreshCookieStatus();
-    showToast('Cookie 已保存');
+    var ver = await verifyCookie({ silent: true, notify: false });
+    if (ver && ver.valid) {
+      showToast('Cookie 已保存并验证有效', 'ok');
+    } else if (ver) {
+      showToast('Cookie 已保存，但' + (ver.message || '验证未通过'), 'warn');
+    } else {
+      showToast('Cookie 已保存，暂时无法验证', 'warn');
+    }
   } catch (e) {
     if (st) st.textContent = '保存失败：' + (e.message || '未知错误');
     showToast(e.message || '保存 Cookie 失败', 'err');
@@ -303,6 +426,7 @@ async function clearCookie() {
     if (st) st.textContent = '未设置 Cookie';
     if (typeof resetSelfData === 'function') resetSelfData();
     await refreshCookieStatus();
+    _cookieLastNotifyState = 'empty';
     showToast('Cookie 已清除');
     if (typeof showCookieGate === 'function') {
       showCookieGate('Cookie 已清除，请重新设置后才能继续使用。');
@@ -315,38 +439,57 @@ async function clearCookie() {
   }
 }
 
-async function verifyCookie() {
-  if (_cookieVerifyBusy) return;
+async function verifyCookie(opts) {
+  opts = opts || {};
+  var silent = !!opts.silent;
+  if (_cookieVerifyBusy) return null;
   _cookieVerifyBusy = true;
   var btn = document.getElementById('cookieVerifyBtn');
   var st = document.getElementById('cookieVerifyStatus');
   var oldTxt = btn ? btn.textContent : '检测有效性';
-  if (btn) { btn.disabled = true; btn.textContent = '检测中…'; }
-  if (st) st.textContent = '检测中…（纯 HTTP 校验，通常 1 秒内）';
-  var _verifyStart = Date.now();
-  var _verifyTimer = setInterval(function () {
-    if (!st) return;
-    var sec = Math.max(1, Math.round((Date.now() - _verifyStart) / 1000));
-    st.textContent = '检测中… 已等待 ' + sec + ' 秒（正在验证 Cookie）';
-  }, 1000);
+  var _verifyTimer = null;
+  if (!silent) {
+    if (btn) { btn.disabled = true; btn.textContent = '检测中…'; }
+    setCookieNavState('checking', '验证中…');
+    if (st) st.textContent = '检测中…（纯 HTTP 校验，通常 1 秒内）';
+    var _verifyStart = Date.now();
+    _verifyTimer = setInterval(function () {
+      if (!st) return;
+      var sec = Math.max(1, Math.round((Date.now() - _verifyStart) / 1000));
+      st.textContent = '检测中… 已等待 ' + sec + ' 秒（正在验证 Cookie）';
+    }, 1000);
+  }
   try {
     var d = await api('/api/cookie/check', { method: 'POST', body: JSON.stringify({}) });
     if (d && d.ok === false) throw new Error(d.error || '检测失败');
-    var valid = !!(d && d.valid);
-    var msg = (d && d.message) ? String(d.message) : (valid ? 'Cookie 有效' : 'Cookie 无效');
-    if (st) st.textContent = msg;
-    showToast(msg, valid ? 'ok' : 'warn');
-    if (valid && typeof loadSelfProfile === 'function') {
-      try { loadSelfProfile(false); } catch (e) {}
+    var info = _applyCookieCheckState(d, {
+      notify: opts.notify !== false,
+      toastOnChange: silent
+    });
+    if (typeof onCookieStatusRefreshed === 'function') {
+      try { onCookieStatusRefreshed(info.valid); } catch (e) {}
     }
+    return d;
   } catch (e) {
-    if (st) st.textContent = '检测失败：' + (e.message || '未知错误');
-    showToast(e.message || '检测失败', 'err');
+    if (!silent) {
+      if (st) st.textContent = '检测失败：' + (e.message || '未知错误');
+      showToast(e.message || '检测失败', 'err');
+    }
+    setCookieNavState(_cookieHas ? 'checking' : 'empty',
+      _cookieHas ? '已设置（验证失败）' : '未设置 Cookie');
+    return null;
   } finally {
-    clearInterval(_verifyTimer);
+    if (_verifyTimer) clearInterval(_verifyTimer);
     _cookieVerifyBusy = false;
-    if (btn) { btn.disabled = false; btn.textContent = oldTxt || '检测有效性'; }
+    if (btn && !silent) { btn.disabled = false; btn.textContent = oldTxt || '检测有效性'; }
   }
+}
+
+function startCookieWatch() {
+  if (_cookieWatchTimer) return;
+  _cookieWatchTimer = setInterval(function () {
+    if (!document.hidden) verifyCookie({ silent: true });
+  }, 5 * 60 * 1000);
 }
 
 // ==================== 常用作者（localStorage）====================

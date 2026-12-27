@@ -960,19 +960,33 @@ def fetch_user_posts_page(sec_uid, page=1, count=12, cookie=None):
 
 
 def check_cookie(cookie=None):
-    """校验抖音 Cookie 登录态；返回 {valid: bool, message: str}（失败不抛异常）。"""
+    """校验抖音 Cookie 登录态；返回 {valid, reason, message}（失败不抛异常）。
+
+    reason:
+      ok / empty / expired / blocked / error
+    blocked 表示风控/限流等无法判定 Cookie 是否过期，不应误报为登录失效。
+    """
     ck = _resolve_cookie(cookie)
     if not ck:
-        return {"valid": False, "message": "Cookie 为空，请先填写"}
+        return {"valid": False, "reason": "empty", "message": "Cookie 为空，请先填写"}
     if len(ck) > MAX_COOKIE_LEN:
-        return {"valid": False, "message": "Cookie 过长（上限 %d 字符）" % MAX_COOKIE_LEN}
+        return {"valid": False, "reason": "error",
+                "message": "Cookie 过长（上限 %d 字符）" % MAX_COOKIE_LEN}
     try:
         direct_raw, derr, not_login = _fetch_self_profile_direct(ck)
     except Exception as e:
-        return {"valid": False, "message": "Cookie 校验失败：%s" % _short_error(e, 120)}
+        return {"valid": False, "reason": "error",
+                "message": "Cookie 校验失败：%s" % _short_error(e, 120)}
     if direct_raw:
         _save_self_profile(direct_raw, ck)
-        return {"valid": True, "message": "Cookie 有效，登录状态正常"}
+        return {"valid": True, "reason": "ok", "message": "Cookie 有效，登录状态正常"}
     if not_login:
-        return {"valid": False, "message": "Cookie 无效或已过期"}
-    return {"valid": False, "message": "Cookie 校验失败：%s" % _short_error(derr, 160)}
+        return {"valid": False, "reason": "expired", "message": "Cookie 无效或已过期"}
+    err_text = str(_short_error(derr, 160) or "")
+    # 403/429/444 与接口返回其他 status_code 通常属于风控/限流，不代表 Cookie 本身过期。
+    blocked = (
+        err_text.startswith("HTTP 403") or err_text.startswith("HTTP 429")
+        or err_text.startswith("HTTP 444") or "status_code=" in err_text
+    )
+    return {"valid": False, "reason": "blocked" if blocked else "error",
+            "message": "Cookie 校验失败：%s" % err_text}

@@ -478,6 +478,7 @@ class LiveManager:
     def _public_locked(self, sess):
         return {
             "id": sess["id"],
+            "auto_uid": str(sess.get("_auto_uid") or ""),
             "room_id": sess["room_id"],
             "url": sess["url"],
             "title": sess["title"],

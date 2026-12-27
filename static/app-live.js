@@ -4,7 +4,9 @@ var liveStatusData = null;
 var livePollTimer = null;
 var livePollGen = 0;
 var liveStarting = false;
-var LIVE_POLL_MS = 2500;
+var LIVE_POLL_FAST_MS = 2500;
+var LIVE_POLL_IDLE_MS = 30000;
+var liveSessionsBySec = {};
 var LIVE_STATUS_TEXT = { recording: '录制中', stopping: '停止中', done: '已结束', error: '失败' };
 var liveLogLastId = 0;
 var liveFormFilled = false;
@@ -23,40 +25,70 @@ function openLiveModal() {
   liveFormFilled = false;
   var logEl = document.getElementById('liveLog');
   if (logEl) logEl.innerHTML = '';
-  if (liveStatusData && liveStatusData.config) fillLiveForm(liveStatusData.config);
-  startLivePoll();
+  if (liveStatusData) {
+    if (liveStatusData.config) fillLiveForm(liveStatusData.config);
+    updateLiveCfgState(liveStatusData.config || {});
+    renderLiveStatusBox(liveStatusData);
+    renderLiveSessions(liveStatusData);
+  }
+  kickLivePoll();
 }
 
 function closeLiveModal() {
   var el = document.getElementById('liveModal');
   if (el) el.classList.remove('show');
-  stopLivePoll();
 }
 
-function stopLivePoll() {
-  livePollGen++;
-  if (livePollTimer) { clearTimeout(livePollTimer); livePollTimer = null; }
+function hasActiveLiveSessions() {
+  try {
+    var d = liveStatusData;
+    if (d && Array.isArray(d.sessions) && d.sessions.length) {
+      return d.sessions.some(function (s) {
+        return s && (s.status === 'recording' || s.status === 'stopping');
+      });
+    }
+    return Object.keys(liveSessionsBySec || {}).some(function (k) {
+      var s = liveSessionsBySec[k] || {};
+      return s.status === 'recording' || s.status === 'stopping';
+    });
+  } catch (e) { return false; }
+}
+
+function livePollTick(gen) {
+  if (gen !== livePollGen) return;
+  var next = function () {
+    if (gen !== livePollGen) return;
+    var active = hasActiveLiveSessions();
+    var delay = document.hidden ? LIVE_POLL_IDLE_MS
+      : ((isLiveModalOpen() || active) ? LIVE_POLL_FAST_MS : LIVE_POLL_IDLE_MS);
+    livePollTimer = setTimeout(function () { livePollTick(gen); }, delay);
+  };
+  if (document.hidden) {
+    next();
+    return;
+  }
+  pollLiveStatus().then(function () {
+    if (gen !== livePollGen) return;
+    if (isLiveModalOpen()) return pollLiveLog();
+  }).then(next, next);
 }
 
 function startLivePoll() {
-  stopLivePoll();
-  var gen = ++livePollGen;
-  var tick = async function () {
-    if (gen !== livePollGen || !isLiveModalOpen()) return;
-    if (document.hidden) return;
-    await pollLiveStatus();
-    if (gen !== livePollGen || !isLiveModalOpen()) return;
-    await pollLiveLog();
-    if (gen !== livePollGen || !isLiveModalOpen()) return;
-    livePollTimer = setTimeout(tick, LIVE_POLL_MS);
-  };
+  if (livePollTimer) return;
   if (!window._dydLiveVisBound) {
     window._dydLiveVisBound = true;
     document.addEventListener('visibilitychange', function () {
-      if (!document.hidden && isLiveModalOpen()) startLivePoll();
+      if (!document.hidden) kickLivePoll();
     });
   }
-  tick();
+  var gen = ++livePollGen;
+  livePollTick(gen);
+}
+
+function kickLivePoll() {
+  livePollGen++;
+  if (livePollTimer) { clearTimeout(livePollTimer); livePollTimer = null; }
+  livePollTick(livePollGen);
 }
 
 async function pollLiveLog() {
@@ -97,9 +129,28 @@ async function pollLiveStatus() {
     var d = await api('/api/live/status');
     if (!d || d.ok === false) throw new Error((d && d.error) || '读取直播状态失败');
     liveStatusData = d;
-    if (!liveFormFilled && d.config) fillLiveForm(d.config);
+    var map = {};
+    (d.sessions || []).forEach(function (s) {
+      var sec = s && s.auto_uid ? String(s.auto_uid) : '';
+      if (sec && (s.status === 'recording' || s.status === 'stopping')) map[sec] = s;
+    });
+    var old = liveSessionsBySec || {};
+    var changed = Object.keys(old).length !== Object.keys(map).length
+      || Object.keys(map).some(function (k) {
+        var a = map[k], b = old[k];
+        return !b || String(a.status || '') !== String(b.status || '');
+      });
+    liveSessionsBySec = map;
+    updateLiveCfgState(d.config || {});
     renderLiveStatusBox(d);
-    renderLiveSessions(d);
+    if (isLiveModalOpen()) {
+      if (!liveFormFilled && d.config) fillLiveForm(d.config);
+      renderLiveSessions(d);
+    }
+    if (changed && typeof isAutoModalOpen === 'function'
+        && isAutoModalOpen() && typeof renderAutoUsers === 'function') {
+      renderAutoUsers();
+    }
   } catch (e) {
     var box = document.getElementById('liveStatusBox');
     if (box && !liveStatusData) {
@@ -116,9 +167,17 @@ function fillLiveForm(c) {
   if (g('liveSegment')) g('liveSegment').value = String(c.live_segment_minutes == null ? 30 : c.live_segment_minutes);
   if (g('liveDelay')) g('liveDelay').value = String(c.live_reconnect_delay == null ? 30 : c.live_reconnect_delay);
   if (g('liveMaxRetry')) g('liveMaxRetry').value = String(c.live_max_retry == null ? 10 : c.live_max_retry);
-  var st = g('liveCfgState');
-  if (st) st.textContent = c.live_record_enabled ? '已开启' : '已关闭';
+  updateLiveCfgState(c);
   liveFormFilled = true;
+}
+
+function updateLiveCfgState(c) {
+  var st = document.getElementById('liveCfgState');
+  if (!st) return;
+  var on = !!(c && c.live_record_enabled);
+  st.textContent = on ? '已开启' : '已关闭';
+  st.classList.toggle('ok', on);
+  st.classList.toggle('off', !on);
 }
 
 async function saveLiveConfig() {
@@ -165,18 +224,21 @@ function renderLiveStatusBox(d) {
   var box = document.getElementById('liveStatusBox');
   if (!box) return;
   d = d || {};
+  var cfg = d.config || {};
   var sessions = Array.isArray(d.sessions) ? d.sessions : [];
   var active = (typeof d.active === 'number') ? d.active : sessions.filter(function (s) {
     return s && (s.status === 'recording' || s.status === 'stopping');
   }).length;
   var recording = sessions.filter(function (s) { return s && s.status === 'recording'; }).length;
+  var totalSize = sessions.reduce(function (a, s) { return a + (Number(s && s.size) || 0); }, 0);
   var pill = function (text, cls) {
     return '<span class="status-pill' + (cls ? ' ' + cls : '') + '"><i class="dot"></i>' + escapeHtml(text) + '</span>';
   };
   var html = [];
-  html.push(recording > 0 ? pill('录制中 ' + recording, 'running') : pill('空闲', 'off'));
+  html.push(cfg.live_record_enabled ? pill('录播总开关已开启', 'ok') : pill('录播总开关已关闭', 'off'));
+  html.push(recording > 0 ? pill('录制中 ' + recording, 'running') : pill('空闲', 'idle'));
   html.push(pill('进行中会话 ' + active, active > 0 ? 'idle' : 'off'));
-  if (sessions.length) html.push(pill('共 ' + sessions.length + ' 个会话'));
+  if (sessions.length) html.push(pill('共 ' + sessions.length + ' 个会话 · ' + fmtBytes(totalSize)));
   box.innerHTML = html.join('');
 }
 

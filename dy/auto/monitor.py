@@ -25,6 +25,8 @@ DEFAULT_AUTO_CONFIG = {
     "auto_cooldown_minutes": 30,
     "auto_batch_limit": 5,
     "wecom_webhook": "",
+    "auto_pause_reason": "",
+    "auto_paused_at": 0.0,
 }
 _BOOL_FIELDS = ("auto_enabled",)
 _URL_FIELDS = ("wecom_webhook",)
@@ -234,6 +236,13 @@ def _sanitize_config(raw):
         value = raw.get(key)
         if isinstance(value, str) and len(value) <= _MAX_URL_LEN:
             cfg[key] = value.strip()
+    pause_reason = raw.get("auto_pause_reason")
+    if isinstance(pause_reason, str):
+        cfg["auto_pause_reason"] = pause_reason.strip()[:80]
+    paused_at = raw.get("auto_paused_at")
+    if (isinstance(paused_at, (int, float)) and not isinstance(paused_at, bool)
+            and paused_at >= 0):
+        cfg["auto_paused_at"] = float(paused_at)
     return cfg
 
 
@@ -438,7 +447,7 @@ class AutoMonitor:
     def _recompute_next_under_lock(self, cfg=None):
         if cfg is None:
             cfg = self.get_config()
-        if cfg.get("auto_enabled"):
+        if cfg.get("auto_enabled") and not cfg.get("auto_pause_reason"):
             if self._last_check_at:
                 self._next_check_at = self._last_check_at + cfg["auto_interval"] * 60.0
             else:
@@ -480,7 +489,7 @@ class AutoMonitor:
         while not self._stop_event.is_set():
             try:
                 cfg = self.get_config()
-                if cfg.get("auto_enabled"):
+                if cfg.get("auto_enabled") and not cfg.get("auto_pause_reason"):
                     now = self._now()
                     interval = cfg["auto_interval"] * 60.0
                     with self._lock:
@@ -492,6 +501,9 @@ class AutoMonitor:
                                 self._run_round()
                             finally:
                                 self._check_lock.release()
+                else:
+                    with self._lock:
+                        self._next_check_at = 0.0
             except Exception as e:
                 self._log("error", "自动监控调度异常：%s" % _short_err(e))
             if self._stop_event.is_set():
@@ -509,7 +521,8 @@ class AutoMonitor:
             last = self._last_check_at
             nxt = self._next_check_at
         cfg = self.get_config()
-        if not cfg.get("auto_enabled"):
+        paused = bool(cfg.get("auto_pause_reason"))
+        if not cfg.get("auto_enabled") or paused:
             nxt = 0.0
         cooldown_min = max(0, int(cfg.get("auto_cooldown_minutes") or 0))
         now = self._now()
@@ -531,6 +544,9 @@ class AutoMonitor:
             "next_check_at": nxt,
             "running": running,
             "checking": bool(self._check_lock.locked()),
+            "paused": paused,
+            "pause_reason": str(cfg.get("auto_pause_reason") or ""),
+            "auto_paused_at": float(cfg.get("auto_paused_at") or 0.0),
             "log": log,
         }
 
@@ -873,6 +889,69 @@ class AutoMonitor:
         except Exception:
             pass
 
+    def _clear_user_fail_counters_locked(self):
+        """清除各监控用户的失败冷却计数（不清理永久失败作品记录）。"""
+        self._fail_counts.clear()
+        self._fail_times.clear()
+        users = self._load_users_unlocked()
+        changed = False
+        for u in users:
+            if (u.get("fail_count") or u.get("last_fail_at")
+                    or u.get("cooldown_until")):
+                u["fail_count"] = 0
+                u["last_fail_at"] = 0.0
+                u["cooldown_until"] = 0.0
+                changed = True
+        if changed:
+            try:
+                self._save_users_unlocked(users)
+            except Exception as e:
+                self._log("error", "保存监控用户状态失败：%s" % _short_err(e))
+
+    def _pause_auto(self, reason="login_expired"):
+        """Cookie 失效时持久化暂停标记，并停止下一轮自动检查。"""
+        with self._lock:
+            cfg = self.get_config()
+            if cfg.get("auto_pause_reason"):
+                self._next_check_at = 0.0
+                return False
+            new = dict(cfg)
+            new["auto_pause_reason"] = str(reason or "login_expired")[:80]
+            new["auto_paused_at"] = self._now()
+            try:
+                self._save_config(new)
+            except Exception as e:
+                self._log("error", "保存自动监控暂停状态失败：%s" % _short_err(e))
+                return False
+            self._next_check_at = 0.0
+        self._log("warn", "自动监控已暂停：抖音 Cookie 已失效，请重新设置后自动恢复")
+        return True
+
+    def pause_for_login(self, reason="login_expired"):
+        """供 Cookie 校验接口立即标记暂停；已暂停时幂等。"""
+        return self._pause_auto(reason)
+
+    def resume_paused(self):
+        """Cookie 恢复有效后清除暂停标记，并重新安排定时检查。"""
+        with self._lock:
+            cfg = self.get_config()
+            if not cfg.get("auto_pause_reason"):
+                return False
+            new = dict(cfg)
+            new["auto_pause_reason"] = ""
+            new["auto_paused_at"] = 0.0
+            try:
+                self._save_config(new)
+            except Exception as e:
+                self._log("error", "保存自动监控恢复状态失败：%s" % _short_err(e))
+                return False
+            self._clear_user_fail_counters_locked()
+            self._recompute_next_under_lock(new)
+        self._log("info", "自动监控已恢复（抖音 Cookie 已恢复）")
+        if new.get("auto_enabled"):
+            self._wake()
+        return True
+
     def clear_blocked(self, sec_uid):
         """清除某个监控用户的永久失败记录（允许后续自动重试或手动下载）。"""
         sec = str(sec_uid or "").strip()
@@ -1039,6 +1118,37 @@ class AutoMonitor:
                 ordered_users = []
         new_entries = []
         submitted_this_round = 0
+        needs_cookie = any(
+            bool(u.get("enabled")) or bool(u.get("live_record"))
+            for u in users_snapshot if isinstance(u, dict)
+        )
+        if needs_cookie:
+            try:
+                chk = webclient.check_cookie()
+            except Exception as e:
+                chk = {"valid": False, "reason": "error",
+                       "message": "Cookie 校验失败：%s" % _short_err(e)}
+            if not isinstance(chk, dict):
+                chk = {"valid": False, "reason": "error", "message": "Cookie 校验返回异常"}
+            if not chk.get("valid"):
+                reason = str(chk.get("reason") or "error")
+                if reason in ("empty", "expired"):
+                    self._pause_auto("login_expired" if reason == "expired" else "no_login")
+                    return
+                skipped_at = self._now()
+                with self._lock:
+                    self._last_check_at = skipped_at
+                    cur = self.get_config()
+                    self._next_check_at = (
+                        skipped_at + cur["auto_interval"] * 60.0
+                        if cur.get("auto_enabled") and not cur.get("auto_pause_reason")
+                        else 0.0)
+                self._log("warn", "自动监控本轮跳过：登录态校验受限（%s）"
+                          % str(chk.get("message") or reason)[:120])
+                return
+            if cfg.get("auto_pause_reason"):
+                self.resume_paused()
+                cfg = self.get_config()
 
         for u in ordered_users:
             if not u.get("enabled"):
@@ -1231,7 +1341,13 @@ class AutoMonitor:
                     "initialized": True,
                     "last_check_at": now,
                     "last_error": (errors[0] if errors else ""),
+                    "fail_count": 0,
+                    "last_fail_at": 0.0,
+                    "cooldown_until": 0.0,
                 }
+                with self._lock:
+                    self._fail_counts.pop(sec_uid, None)
+                    self._fail_times.pop(sec_uid, None)
                 if user_new:
                     updates["last_new_at"] = now
                 self._update_user_fields(sec_uid, updates)

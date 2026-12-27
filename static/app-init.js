@@ -147,8 +147,11 @@ async function startAfterLogin() {
   }
   await refreshDownloadedIndex();
   try { await refreshCookieStatus(); } catch (e) {}
+  if (typeof startCookieWatch === 'function') startCookieWatch();
   try { loadFavUps(); } catch (e) {}
   try { await loadAutoStatusForUi(true); } catch (e) {}
+  if (typeof startAutoStatusPolling === 'function') startAutoStatusPolling();
+  if (typeof startLivePoll === 'function') startLivePoll();
   initDownloadPanelPref();
   renderDownloadPanel();
   startPolling();

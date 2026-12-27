@@ -1247,17 +1247,29 @@ def api_cookie_save(h, data):
 def api_cookie_check(h, data):
     ck = str(db.get_raw_config().get("douyin_cookie") or "").strip()
     if not ck:
-        h._json({"ok": True, "valid": False, "message": "未设置 Cookie"})
+        h._json({"ok": True, "valid": False, "reason": "empty",
+                 "message": "未设置 Cookie"})
         return
     try:
         res = dy_webclient.check_cookie(ck)
     except Exception as e:
-        h._json({"ok": True, "valid": False,
+        h._json({"ok": True, "valid": False, "reason": "error",
                  "message": "Cookie 检测失败：%s" % str(e)[:160]})
         return
     valid = bool(res.get("valid")) if isinstance(res, dict) else False
+    reason = str((res or {}).get("reason") or ("ok" if valid else "expired"))
+    if valid:
+        reason = "ok"
     msg = str((res or {}).get("message") or ("Cookie 有效" if valid else "Cookie 无效或已过期"))
-    h._json({"ok": True, "valid": valid, "message": msg[:300]})
+    try:
+        if AUTO is not None:
+            if valid:
+                AUTO.resume_paused()
+            elif reason in ("empty", "expired"):
+                AUTO.pause_for_login(reason)
+    except Exception:
+        _logger.exception("根据 Cookie 校验结果更新自动监控暂停状态失败")
+    h._json({"ok": True, "valid": valid, "reason": reason, "message": msg[:300]})
 
 
 # ==================== 我的抖音（点赞/收藏） ====================

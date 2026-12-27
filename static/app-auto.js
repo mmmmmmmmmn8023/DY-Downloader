@@ -84,9 +84,13 @@ async function refreshAutoStatus(fillForm) {
     if (typeof syncMonitorBtn === 'function') syncMonitorBtn();
     return d;
   } catch (e) {
-    if (fillForm && !autoFormFilled) {
+    if (isAutoModalOpen()) {
       var box = document.getElementById('autoStatusBox');
       if (box) box.innerHTML = '<span class="status-pill err"><i class="dot"></i>读取状态失败</span>';
+      var rp = document.getElementById('autoRunPill');
+      if (rp) { rp.classList.remove('running'); rp.classList.add('err'); }
+      var rt = document.getElementById('autoRunText');
+      if (rt) rt.textContent = '读取失败';
     }
     return null;
   } finally {
@@ -176,23 +180,28 @@ function renderAutoStatusBox(d) {
   d = d || {};
   var cfg = d.config || {};
   var users = Array.isArray(d.users) ? d.users : autoUiUsers;
+  var paused = !!d.paused;
   var enabledCount = users.filter(function (u) { return u && u.enabled !== false; }).length;
   var pill = function (text, cls) {
     return '<span class="status-pill' + (cls ? ' ' + cls : '') + '"><i class="dot"></i>' + escapeHtml(text) + '</span>';
   };
   var html = [];
   html.push(cfg.auto_enabled ? pill('已启用', 'ok') : pill('未启用', 'off'));
+  if (paused) html.push(pill('已暂停 · Cookie 失效', 'err'));
   html.push(pill('监控 ' + users.length + ' 个作者' + (users.length ? '（启用 ' + enabledCount + '）' : ''), users.length ? 'idle' : 'off'));
   html.push(pill('上次检查：' + (d.last_check_at ? fmtDateTime(d.last_check_at) : '从未'), d.last_check_at ? '' : 'off'));
-  if (cfg.auto_enabled) {
+  if (cfg.auto_enabled && !paused) {
     html.push(pill('下次检查：' + (d.next_check_at ? fmtDateTime(d.next_check_at) : '待定'), 'idle'));
   }
-  if (d.checking) html.push(pill('正在检查…', 'running'));
+  if (d.checking && !paused) html.push(pill('正在检查…', 'running'));
   box.innerHTML = html.join('');
   var rp = document.getElementById('autoRunPill');
   var rt = document.getElementById('autoRunText');
-  if (rp) rp.classList.toggle('running', !!d.checking);
-  if (rt) rt.textContent = d.checking ? '检查中' : '空闲';
+  if (rp) {
+    rp.classList.toggle('running', !!d.checking && !paused);
+    rp.classList.toggle('err', paused);
+  }
+  if (rt) rt.textContent = paused ? '已暂停' : (d.checking ? '检查中' : '空闲');
 }
 
 var autoUsersSig = '';
@@ -201,7 +210,16 @@ function renderAutoUsers() {
   var box = document.getElementById('autoUpList');
   if (!box) return;
   var users = Array.isArray(autoUiUsers) ? autoUiUsers : [];
-  var sig = JSON.stringify(users);
+  var liveSig = '';
+  try {
+    if (typeof liveSessionsBySec !== 'undefined' && liveSessionsBySec) {
+      liveSig = Object.keys(liveSessionsBySec).map(function (k) {
+        var s = liveSessionsBySec[k] || {};
+        return k + ':' + String(s.status || '');
+      }).sort().join('|');
+    }
+  } catch (e) { liveSig = ''; }
+  var sig = JSON.stringify(users) + '|live:' + liveSig;
   if (sig === autoUsersSig && box.querySelector('.auto-up-item')) {
     _updateAutoUpMore();
     return;
@@ -230,8 +248,16 @@ function renderAutoUsers() {
       ? '<button class="au-live" data-sec="' + escapeAttr(sec) + '" onclick="event.stopPropagation(); unblockAutoUser(this.dataset.sec)" style="color:#f0883e;border-color:#f0883e;" title="永久失败作品，自动监控会跳过；点击清除后重新尝试">失败' + blockedCount + '</button>'
       : '';
     var liveOn = !!u.live_record;
-    var liveBtn = '<button class="au-live' + (liveOn ? ' on' : '') + '" data-sec="' + escapeAttr(sec) + '" onclick="event.stopPropagation(); toggleLiveRecord(this.dataset.sec)" title="' +
-      (liveOn ? '已开启自动录播，点击关闭' : '开启后该作者开播会自动录制') + '"><svg class="i"><use href="#ic-live"/></svg>录播</button>';
+    var liveSess = (typeof liveSessionsBySec !== 'undefined' && liveSessionsBySec)
+      ? liveSessionsBySec[sec] : null;
+    var liveRec = !!(liveSess && (liveSess.status === 'recording' || liveSess.status === 'stopping'));
+    var liveLabel = liveSess && liveSess.status === 'recording' ? '录制中'
+      : (liveSess && liveSess.status === 'stopping' ? '停止中' : '录播');
+    var liveTip = liveRec
+      ? (liveSess.status === 'stopping' ? '正在停止录制；点击关闭自动录播' : '正在录制，可在直播录制中停止；点击关闭自动录播')
+      : (liveOn ? '已开启自动录播，点击关闭' : '开启后该作者开播会自动录制');
+    var liveBtn = '<button class="au-live' + ((liveOn || liveRec) ? ' on' : '') + '" data-sec="' + escapeAttr(sec) + '" onclick="event.stopPropagation(); toggleLiveRecord(this.dataset.sec)" title="' +
+      escapeAttr(liveTip) + '"><svg class="i"><use href="#ic-live"/></svg>' + liveLabel + '</button>';
     var titleText = name + ' UID:' + sec;
     return '<div class="auto-up-item' + (enabled ? ' checked' : '') + '" data-sec="' + escapeAttr(sec) + '" onclick="toggleAutoUp(this.dataset.sec)" title="' + escapeAttr(titleText) + '">' +
       avatar + '<span class="au-name">' + escapeHtml(name) + '</span>' + errBadge + cdBadge + blockedBadge + liveBtn +
@@ -585,13 +611,35 @@ function updateAutoFloat(d) {
   var f = document.getElementById('autoFloat');
   if (!f) return;
   d = d || autoStatusData || {};
-  var cfg = d.config || {};
-  var on = !!cfg.auto_enabled;
-  f.style.display = on ? 'flex' : 'none';
+  var paused = !!d.paused;
+  var checking = !!d.checking;
+  f.style.display = (paused || checking) ? 'flex' : 'none';
   var dot = document.getElementById('autoFloatDot');
-  if (dot) dot.classList.toggle('running', !!d.checking);
+  if (dot) {
+    dot.classList.toggle('running', checking && !paused);
+    dot.classList.toggle('err', paused);
+  }
   var txt = document.getElementById('autoFloatText');
-  if (txt) txt.textContent = '自动下载中';
+  if (txt) txt.textContent = paused ? '自动监控已暂停' : '自动下载中';
+  f.title = paused ? '抖音 Cookie 已失效，自动监控已暂停' : '自动监控正在检查';
+}
+
+var autoGlobalTimer = null;
+
+function startAutoStatusPolling() {
+  if (autoGlobalTimer) return;
+  var tick = function () {
+    var p;
+    if (document.hidden || isAutoModalOpen()) {
+      p = Promise.resolve();
+    } else {
+      p = loadAutoStatusForUi(true);
+    }
+    Promise.resolve(p).finally(function () {
+      autoGlobalTimer = setTimeout(tick, 30000);
+    });
+  };
+  autoGlobalTimer = setTimeout(tick, 30000);
 }
 
 // 作者卡片「+ 监控 / 已监控」按钮

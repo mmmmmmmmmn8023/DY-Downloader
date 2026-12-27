@@ -128,6 +128,12 @@ function updateSyncRunIndicator() {
   var hasErr = !!(syncInfo && syncInfo.last_error);
   var prog = (syncInfo && syncInfo.progress) || null;
   pill.classList.remove('running', 'idle', 'err', 'off');
+  if (!syncInfo) {
+    pill.classList.add('off');
+    txt.textContent = '读取中…';
+    pill.title = '正在读取网盘同步状态';
+    return;
+  }
   if (hasErr) {
     pill.classList.add('err');
     var e = String(syncInfo.last_error || '');
@@ -231,6 +237,7 @@ async function loadSyncStatus(fillForm) {
     }
     syncInfo = s;
     syncBusy = !!s.busy;
+    updateSyncRunIndicator();
     var cfg = s.config || {};
     // 只在首次打开时回填表单；轮询刷新状态时绝不能覆盖用户正在编辑、尚未保存的值。
     if (fillForm) {
@@ -310,7 +317,7 @@ async function loadSyncStatus(fillForm) {
         var pending = Number(c.pending || 0);
         if (failed > 0) parts2.push('失败 ' + failed);
         if (pending > 0) parts2.push('待传 ' + pending);
-        box.appendChild(pill(parts2.join(' · ')));
+        box.appendChild(pill(parts2.join(' · '), failed > 0 ? 'err' : ''));
       }
       var last = s.last_scan || {};
       if (last.ts) {
@@ -321,8 +328,13 @@ async function loadSyncStatus(fillForm) {
         var mi = String(dt.getMinutes()).padStart(2, '0');
         var timeTxt = mm + '-' + dd + ' ' + hh + ':' + mi;
         var up = Number(last.uploaded || 0);
+        var lastFailed = Number(last.failed || 0);
+        var lastSkipped = Number(last.skipped || 0);
         var statTxt = up > 0 ? ('+' + up + ' 个') : '无新文件';
-        box.appendChild(pill('上次扫描 ' + timeTxt + '：' + statTxt, last.error ? 'err' : ''));
+        if (lastFailed > 0) statTxt += ' · 失败 ' + lastFailed;
+        if (lastSkipped > 0) statTxt += ' · 跳过 ' + lastSkipped;
+        box.appendChild(pill('上次扫描 ' + timeTxt + '：' + statTxt,
+          (last.error || lastFailed > 0) ? 'err' : ''));
       }
     }
     var authSec = document.getElementById('syncAuthSection');
