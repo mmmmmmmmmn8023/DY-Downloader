@@ -3429,3 +3429,11 @@ body.cookie-gated { overflow: hidden; }
 .qr-placeholder .spinner { margin: 0; }
 .qr-status { font-size: 14px; color: #c9d1d9; line-height: 1.5; min-height: 21px; word-break: break-word; }
 .qr-expire { font-size: 12px; color: #8b949e; margin-top: 4px; min-height: 18px; }
+
+/* ===== 抖音账号密码登录弹窗 ===== */
+#pwdLoginModal { z-index: 650; }
+.pwd-modal { width: 420px; max-width: 92vw; text-align: left; }
+.pwd-modal .modal-header { text-align: left; }
+.pwd-form .dl-form-label { display: block; margin: 8px 0 4px; color: #8b949e; font-size: 13px; }
+.pwd-form input { margin-bottom: 8px; }
+.pwd-status { margin-top: 8px; font-size: 13px; color: #c9d1d9; line-height: 1.5; min-height: 20px; word-break: break-word; }

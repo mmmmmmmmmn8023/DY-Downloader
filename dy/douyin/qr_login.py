@@ -72,6 +72,7 @@ class QrLoginManager:
         self._session_id = ""
         self._proc = None
         self._thread = None
+        self._mode = "qr"
         self._state = "idle"
         self._image = ""
         self._message = ""
@@ -85,6 +86,7 @@ class QrLoginManager:
         proc = self._proc
         self._proc = None
         self._session_id = ""
+        self._mode = "qr"
         self._state = "idle"
         self._image = ""
         self._message = ""
@@ -105,6 +107,33 @@ class QrLoginManager:
             self._close_unlocked()
             return True
 
+    def _spawn_unlocked(self, sid, payload):
+        try:
+            proc = subprocess.Popen(
+                [_browser_python(), WORKER_PATH],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=_worker_env(),
+                start_new_session=True,
+            )
+        except Exception as e:
+            raise RuntimeError("无法启动登录进程：%s" % str(e)[:160])
+        try:
+            proc.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
+            proc.stdin.flush()
+            proc.stdin.close()
+        except Exception:
+            pass
+        self._proc = proc
+        t = threading.Thread(target=self._reader, args=(sid, proc),
+                             daemon=True, name="dyd-login-reader")
+        self._thread = t
+        t.start()
+
     def start(self):
         if not os.path.isfile(WORKER_PATH):
             raise RuntimeError("扫码登录模块缺失：%s" % WORKER_PATH)
@@ -112,30 +141,20 @@ class QrLoginManager:
             self._close_unlocked()
             sid = uuid.uuid4().hex
             self._session_id = sid
+            self._mode = "qr"
             self._state = "starting"
             ev = threading.Event()
             self._first_event = ev
             try:
-                proc = subprocess.Popen(
-                    [_browser_python(), WORKER_PATH],
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    env=_worker_env(),
-                    start_new_session=True,
-                )
+                self._spawn_unlocked(sid, {"mode": "qr"})
+            except RuntimeError as e:
+                self._state = "error"
+                self._error = str(e)
+                raise
             except Exception as e:
                 self._state = "error"
                 self._error = "无法启动扫码登录进程：%s" % str(e)[:160]
                 raise RuntimeError(self._error)
-            self._proc = proc
-            t = threading.Thread(target=self._reader, args=(sid, proc),
-                                 daemon=True, name="dyd-qr-reader")
-            self._thread = t
-            t.start()
         ev.wait(START_TIMEOUT)
         with self._lock:
             if self._session_id != sid:
@@ -149,6 +168,34 @@ class QrLoginManager:
             expires_in = max(0, int(self._expires_at - time.time()))
             return {"session_id": sid, "image": self._image,
                     "expires_in": expires_in}
+
+    def start_password(self, phone, password):
+        """发起抖音账号密码登录；密码只经 stdin 传给 worker，不保存/不写日志。"""
+        if not os.path.isfile(WORKER_PATH):
+            raise RuntimeError("登录模块缺失：%s" % WORKER_PATH)
+        with self._lock:
+            self._close_unlocked()
+            sid = uuid.uuid4().hex
+            self._session_id = sid
+            self._mode = "password"
+            self._state = "starting"
+            self._message = "正在打开抖音登录页面…"
+            self._first_event = threading.Event()
+            try:
+                self._spawn_unlocked(sid, {
+                    "mode": "password",
+                    "phone": str(phone or "").strip(),
+                    "password": str(password or ""),
+                })
+            except RuntimeError as e:
+                self._state = "error"
+                self._error = str(e)
+                raise
+            except Exception as e:
+                self._state = "error"
+                self._error = "无法启动账号密码登录进程：%s" % str(e)[:160]
+                raise RuntimeError(self._error)
+            return {"session_id": sid}
 
     def _reader(self, sid, proc):
         finished = False
@@ -179,7 +226,9 @@ class QrLoginManager:
                 if self._session_id == sid and not finished and \
                         self._state not in ("success", "expired", "error"):
                     self._state = "error"
-                    self._error = "扫码进程异常退出，请刷新二维码"
+                    self._error = ("登录进程异常退出，请稍后重试"
+                                   if self._mode == "password"
+                                   else "扫码进程异常退出，请刷新二维码")
                     self._first_event.set()
             _kill_group(proc)
 
@@ -204,10 +253,17 @@ class QrLoginManager:
                 self._first_event.set()
             elif typ == "status":
                 st = str(ev.get("status") or "")
-                if self._state in ("waiting", "scanned", "confirmed"):
-                    if st in ("scanned", "confirmed"):
-                        self._state = st
-                        self._message = str(ev.get("message") or "")
+                msg = str(ev.get("message") or "")
+                if self._state not in ("success", "error", "expired"):
+                    if self._mode == "password":
+                        if st in ("opening", "submitting", "verifying"):
+                            self._state = st
+                            if msg:
+                                self._message = msg
+                    elif self._state in ("waiting", "scanned", "confirmed"):
+                        if st in ("scanned", "confirmed"):
+                            self._state = st
+                            self._message = msg
             elif typ == "success":
                 ck = str(ev.get("cookie") or "").strip()
                 if ck:
@@ -235,6 +291,14 @@ class QrLoginManager:
                         "message": "二维码已失效，请重新生成", "expires_in": 0}
             st = self._state
             rem = max(0, int(self._expires_at - time.time())) if self._expires_at else 0
+            if self._mode == "password":
+                pst = "opening" if st in ("starting", "idle") else st
+                msg = ("正在打开抖音登录页面…" if pst == "opening"
+                       else (self._error if st == "error" else (self._message or "")))
+                out = {"status": pst, "message": msg, "expires_in": 0}
+                if st == "error":
+                    out["error"] = self._error
+                return out
             out = {
                 "status": "waiting" if st in ("starting", "idle") else st,
                 "message": self._error if st == "error" else (self._message or ""),

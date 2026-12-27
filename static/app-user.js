@@ -816,6 +816,8 @@ function stopQrPolling() {
 }
 
 function openQrLogin() {
+  var pwdModal = document.getElementById('pwdLoginModal');
+  if (pwdModal && pwdModal.classList.contains('show') && typeof closePwdLogin === 'function') closePwdLogin();
   var modal = document.getElementById('qrLoginModal');
   if (!modal) return;
   modal.classList.add('show');
@@ -947,4 +949,144 @@ function closeQrLogin() {
   _qrSetStatus('');
   var expEl = document.getElementById('qrExpire');
   if (expEl) expEl.textContent = '';
+}
+
+// ==================== 抖音账号密码登录 ====================
+var _pwdSession = null;
+var _pwdTimer = null;
+var _pwdPolling = false;
+var _pwdBusy = false;
+
+function _pwdSetStatus(text) {
+  var el = document.getElementById('pwdLoginStatus');
+  if (el) el.textContent = text || '';
+}
+
+function _pwdStopPolling() {
+  _pwdPolling = false;
+  if (_pwdTimer) { clearTimeout(_pwdTimer); _pwdTimer = null; }
+}
+
+function _pwdResetSubmit() {
+  _pwdBusy = false;
+  var btn = document.getElementById('pwdLoginSubmitBtn');
+  if (btn) { btn.disabled = false; btn.textContent = '登录'; }
+}
+
+function openPwdLogin() {
+  var qrModal = document.getElementById('qrLoginModal');
+  if (qrModal && qrModal.classList.contains('show') && typeof closeQrLogin === 'function') closeQrLogin();
+  var modal = document.getElementById('pwdLoginModal');
+  if (!modal) return;
+  modal.classList.add('show');
+  var pwdEl = document.getElementById('pwdLoginPassword');
+  if (pwdEl) pwdEl.value = '';
+  _pwdSetStatus('密码仅用于本次登录，不会保存。');
+  _pwdResetSubmit();
+  try {
+    var phoneEl = document.getElementById('pwdLoginPhone');
+    if (phoneEl) phoneEl.focus();
+  } catch (e) {}
+}
+
+function closePwdLogin() {
+  _pwdStopPolling();
+  var sid = _pwdSession;
+  _pwdSession = null;
+  var modal = document.getElementById('pwdLoginModal');
+  if (modal) modal.classList.remove('show');
+  var pwdEl = document.getElementById('pwdLoginPassword');
+  if (pwdEl) pwdEl.value = '';
+  _pwdResetSubmit();
+  if (sid) {
+    try {
+      api('/api/login/douyin/cancel', { method: 'POST', body: JSON.stringify({ session_id: sid }) }).catch(function () {});
+    } catch (e) {}
+  }
+  _pwdSetStatus('');
+}
+
+async function startPwdLogin() {
+  if (_pwdBusy || _pwdPolling) return;
+  var modal = document.getElementById('pwdLoginModal');
+  if (!modal || !modal.classList.contains('show')) return;
+  var phoneEl = document.getElementById('pwdLoginPhone');
+  var pwdEl = document.getElementById('pwdLoginPassword');
+  var phone = String((phoneEl && phoneEl.value) || '').replace(/[\s-]/g, '');
+  var password = String((pwdEl && pwdEl.value) || '');
+  if (!/^\d{6,15}$/.test(phone)) { _pwdSetStatus('请输入正确的抖音手机号'); return; }
+  if (!password) { _pwdSetStatus('请输入抖音登录密码'); return; }
+  _pwdBusy = true;
+  var btn = document.getElementById('pwdLoginSubmitBtn');
+  if (btn) { btn.disabled = true; btn.textContent = '登录中…'; }
+  _pwdSetStatus('正在发起登录…');
+  var payload = { mode: 'password', phone: phone, password: password };
+  if (pwdEl) pwdEl.value = '';
+  try {
+    var d = await api('/api/login/douyin/start', { method: 'POST', body: JSON.stringify(payload) });
+    if (!d || !d.ok || !d.session_id) throw new Error((d && d.error) || '发起登录失败');
+    if (!modal.classList.contains('show')) {
+      try {
+        api('/api/login/douyin/cancel', { method: 'POST', body: JSON.stringify({ session_id: d.session_id }) }).catch(function () {});
+      } catch (e) {}
+      _pwdResetSubmit();
+      return;
+    }
+    _pwdSession = d.session_id;
+    _pwdBusy = false;
+    _pwdSetStatus('正在打开抖音登录页面…');
+    schedulePwdPoll();
+  } catch (e) {
+    _pwdResetSubmit();
+    _pwdSetStatus((e && e.message) || '发起登录失败');
+  }
+}
+
+function schedulePwdPoll() {
+  _pwdStopPolling();
+  _pwdPolling = true;
+  var run = async function () {
+    if (!_pwdPolling || !_pwdSession) return;
+    var sid = _pwdSession;
+    try {
+      var d = await api('/api/login/douyin/poll', { method: 'POST', body: JSON.stringify({ session_id: sid }) });
+      if (!_pwdPolling || _pwdSession !== sid) return;
+      var modal = document.getElementById('pwdLoginModal');
+      if (!modal || !modal.classList.contains('show')) return;
+      if (!d || d.ok === false) {
+        _pwdSetStatus((d && (d.message || d.error)) || '登录失败，请稍后重试');
+        _pwdStopPolling();
+        _pwdResetSubmit();
+        return;
+      }
+      var st = d.status || '';
+      if (st === 'success') {
+        _pwdStopPolling();
+        _pwdSession = null;
+        modal.classList.remove('show');
+        var pwdEl = document.getElementById('pwdLoginPassword');
+        if (pwdEl) pwdEl.value = '';
+        _pwdResetSubmit();
+        _pwdSetStatus('');
+        showToast('账号密码登录成功');
+        if (typeof hideCookieGate === 'function') hideCookieGate();
+        setTimeout(function () { try { location.reload(); } catch (e) {} }, 400);
+        return;
+      }
+      if (st === 'error' || st === 'expired') {
+        _pwdSetStatus(d.message || d.error || (st === 'expired' ? '登录会话已失效，请重试' : '登录失败，请稍后重试'));
+        _pwdStopPolling();
+        _pwdResetSubmit();
+        return;
+      }
+      if (st === 'opening' || st === 'starting') _pwdSetStatus(d.message || '正在打开抖音登录页面…');
+      else if (st === 'submitting') _pwdSetStatus(d.message || '正在提交账号密码…');
+      else _pwdSetStatus(d.message || '正在登录…');
+      _pwdTimer = setTimeout(run, 1500);
+    } catch (e) {
+      if (!_pwdPolling || _pwdSession !== sid) return;
+      _pwdTimer = setTimeout(run, 2500);
+    }
+  };
+  _pwdTimer = setTimeout(run, 800);
 }

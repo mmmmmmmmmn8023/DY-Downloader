@@ -320,6 +320,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/logout", "/api/change_password",
             "/api/cookie", "/api/cookie/check",
             "/api/qr/generate", "/api/qr/poll", "/api/qr/cancel",
+            "/api/login/douyin/start", "/api/login/douyin/poll",
+            "/api/login/douyin/cancel",
             "/api/backup/import",
         }
         if path in cookie_exempt:
@@ -1400,7 +1402,7 @@ def api_qr_poll(h, data):
         h._json({"ok": False, "status": "error", "error": "保存 Cookie 失败"})
         return
     QR_LOGIN.close(sid)
-    _logger.info("抖音 Cookie 已通过扫码登录更新")
+    _logger.info("抖音 Cookie 已通过登录验证更新")
     user = {}
     for k in ("nickname", "uid", "unique_id", "avatar"):
         v = prof.get(k)
@@ -1414,6 +1416,36 @@ def api_qr_cancel(h, data):
     sid = str(data.get("session_id") or "").strip()
     QR_LOGIN.close(sid or None)
     h._json({"ok": True})
+
+
+def api_login_douyin_start(h, data):
+    data = data or {}
+    phone = re.sub(r"[\s-]", "", str(data.get("phone") or ""))
+    password = str(data.get("password") or "")
+    if not re.fullmatch(r"\d{6,15}", phone):
+        h._error("请输入正确的抖音手机号", 400)
+        return
+    if not password or len(password) > 128:
+        h._error("请输入抖音登录密码", 400)
+        return
+    try:
+        res = QR_LOGIN.start_password(phone, password)
+    except RuntimeError as e:
+        h._json({"ok": False, "error": str(e)[:200]})
+        return
+    except Exception:
+        _logger.exception("发起抖音账号密码登录异常")
+        h._json({"ok": False, "error": "发起登录失败，请稍后重试"})
+        return
+    h._json({"ok": True, "session_id": res.get("session_id"), "mode": "password"})
+
+
+def api_login_douyin_poll(h, data):
+    api_qr_poll(h, data)
+
+
+def api_login_douyin_cancel(h, data):
+    api_qr_cancel(h, data)
 
 
 # ==================== 用户主页 ====================
@@ -2161,6 +2193,9 @@ _ROUTES_POST.update({
     "/api/qr/generate": api_qr_generate,
     "/api/qr/poll": api_qr_poll,
     "/api/qr/cancel": api_qr_cancel,
+    "/api/login/douyin/start": api_login_douyin_start,
+    "/api/login/douyin/poll": api_login_douyin_poll,
+    "/api/login/douyin/cancel": api_login_douyin_cancel,
     "/api/user/resolve": api_user_resolve,
     "/api/auto/config": api_auto_config,
     "/api/auto/users": api_auto_users,
