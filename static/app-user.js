@@ -98,9 +98,8 @@ function updateUserActionButtons() {
   if (favBtn) {
     var has = !!(info && info.sec_uid);
     favBtn.disabled = !has;
-    var isFav = has && favUps.some(function (u) { return String(u.sec_uid) === String(info.sec_uid); });
-    favBtn.classList.toggle('added', isFav);
-    favBtn.innerHTML = '<svg class="i"><use href="#ic-star"/></svg>' + (isFav ? '已收藏' : '收藏当前');
+    favBtn.classList.remove('added');
+    favBtn.innerHTML = '<svg class="i"><use href="#ic-star"/></svg>收藏当前';
   }
   if (typeof syncMonitorBtn === 'function') syncMonitorBtn();
 }
@@ -673,8 +672,6 @@ function removeFavUp(sec_uid) {
 function toggleFavCurrent() {
   var info = getCurrentAuthorInfo();
   if (!info || !info.sec_uid) { showToast('当前没有可收藏的作者', 'warn'); return; }
-  var exists = favUps.some(function (u) { return String(u.sec_uid) === String(info.sec_uid); });
-  if (exists) { removeFavUp(info.sec_uid); return; }
   addFavCurrent();
 }
 
