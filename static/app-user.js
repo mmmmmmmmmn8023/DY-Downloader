@@ -98,8 +98,9 @@ function updateUserActionButtons() {
   if (favBtn) {
     var has = !!(info && info.sec_uid);
     favBtn.disabled = !has;
-    favBtn.classList.remove('added');
-    favBtn.innerHTML = '<svg class="i"><use href="#ic-star"/></svg>收藏当前';
+    var isFav = has && favUps.some(function (u) { return String(u.sec_uid) === String(info.sec_uid); });
+    favBtn.classList.toggle('added', isFav);
+    favBtn.innerHTML = '<svg class="i"><use href="#ic-star"/></svg>' + (isFav ? '已收藏' : '收藏当前');
   }
   if (typeof syncMonitorBtn === 'function') syncMonitorBtn();
 }

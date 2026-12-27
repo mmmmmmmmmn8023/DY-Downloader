@@ -3228,6 +3228,7 @@
   
 
 /* ===== DYD 下一阶段功能：常用作者 / 用户主页 / 自动下载 / 直播录制 ===== */
+.fav-up-add.added { background: #fe2c5515; }
 /* 用户主页模式：列表底部「加载更多」 */
 .user-load-more-wrap { display: flex; justify-content: center; padding: 18px 0 6px; }
 .user-load-more-wrap .btn-secondary { min-width: 140px; }
