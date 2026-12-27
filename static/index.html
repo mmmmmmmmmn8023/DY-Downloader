@@ -6,13 +6,14 @@
   <meta name="referrer" content="no-referrer">
   <title>抖音下载器</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23fe2c55'%3E%3Cpath d='M12.53.02C13.84 0 15.14.01 16.44 0c.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.17-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72.02 1.48-.04 2.96-.04 4.44-.99-.32-2.15-.23-3.02.37-.63.41-1.11 1.04-1.36 1.75-.21.51-.15 1.07-.14 1.61.24 1.64 1.82 3.02 3.5 2.87 1.12-.01 2.19-.66 2.77-1.61.19-.33.4-.67.41-1.06.1-1.79.06-3.57.07-5.36.01-4.03-.01-8.05.02-12.07z'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/app.css?v=0.5.53">
+  <link rel="stylesheet" href="/static/app.css?v=0.5.54">
 </head>
 <body>
 
   <!-- 图标精灵：复用 BLBLD 的统一 SVG 图标（不使用 emoji） -->
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true" focusable="false">
     <symbol id="ic-tv" viewBox="0 0 24 24"><rect width="20" height="15" x="2" y="7" rx="2"/><polyline points="17 2 12 7 7 2"/></symbol>
+    <symbol id="ic-dyd-logo" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12.53.02C13.84 0 15.14.01 16.44 0c.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.17-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72.02 1.48-.04 2.96-.04 4.44-.99-.32-2.15-.23-3.02.37-.63.41-1.11 1.04-1.36 1.75-.21.51-.15 1.07-.14 1.61.24 1.64 1.82 3.02 3.5 2.87 1.12-.01 2.19-.66 2.77-1.61.19-.33.4-.67.41-1.06.1-1.79.06-3.57.07-5.36.01-4.03-.01-8.05.02-12.07z"/></symbol>
     <symbol id="ic-loading" viewBox="0 0 1792 1896.0833"><path stroke="none" fill="currentColor" d="M526 1394q0 53-37.5 90.5T398 1522q-52 0-90-38t-38-90q0-53 37.5-90.5T398 1266t90.5 37.5T526 1394zm498 206q0 53-37.5 90.5T896 1728t-90.5-37.5T768 1600t37.5-90.5T896 1472t90.5 37.5 37.5 90.5zM320 896q0 53-37.5 90.5T192 1024t-90.5-37.5T64 896t37.5-90.5T192 768t90.5 37.5T320 896zm1202 498q0 52-38 90t-90 38q-53 0-90.5-37.5T1266 1394t37.5-90.5 90.5-37.5 90.5 37.5 37.5 90.5zM558 398q0 66-47 113t-113 47-113-47-47-113 47-113 113-47 113 47 47 113zm1170 498q0 53-37.5 90.5T1600 1024t-90.5-37.5T1472 896t37.5-90.5T1600 768t90.5 37.5T1728 896zm-640-704q0 80-56 136t-136 56-136-56-56-136 56-136T896 0t136 56 56 136zm530 206q0 93-66 158.5T1394 622q-93 0-158.5-65.5T1170 398q0-92 65.5-158t158.5-66q92 0 158 66t66 158z"></path></symbol>
     <symbol id="ic-inbox" viewBox="0 0 118 100"><g stroke="none" fill="currentColor" opacity="0.6"><rect stroke="none" x="26" y="71" width="72" height="29" rx="14.5" fill="currentColor" opacity=".72"></rect> <rect stroke="none" x="0.109375" y="24.0244" width="98.0342" height="73.0255" rx="8.00279" transform="rotate(-11.1891 0.109375 24.0244)" fill="currentColor"></rect> <rect stroke="none" x="6.33203" y="75.1777" width="105.679" height="21.6363" rx="4.32551" transform="rotate(-11.1891 6.33203 75.1777)" fill="currentColor"></rect> <rect stroke="none" x="46.7266" y="72.9278" width="25.5511" height="6.00209" rx="3.00105" transform="rotate(-11.1891 46.7266 72.9278)" fill="currentColor" opacity=".72"></rect> <rect stroke="none" x="77" y="91" width="41" height="9" rx="4.5" fill="currentColor" opacity=".72"></rect> <path stroke="none" d="M104.46 13.7973L116.186 9.92658L117.15 18.0336L104.46 16.3797L104.46 13.7973Z" fill="currentColor" opacity=".72"></path> <path stroke="none" d="M101.489 10.4357L110.109 1.04482L114.728 5.92168L102.284 12.6185L101.489 10.4357Z" fill="currentColor" opacity=".72"></path></g></symbol>
     <symbol id="ic-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
@@ -127,7 +128,7 @@
   <!-- 内容列表 -->
   <div class="content" id="content">
     <div class="empty">
-      <div class="icon"><svg class="i"><use href="#ic-tv"/></svg></div>
+      <div class="icon"><svg class="i"><use href="#ic-dyd-logo"/></svg></div>
       <div>粘贴抖音链接、视频 ID 或作者主页开始搜索</div>
     </div>
   </div>
@@ -793,18 +794,18 @@
 
   <div id="dlToast" class="dl-toast"></div>
 
-  <script src="/static/app-common.js?v=0.5.53"></script>
-  <script src="/static/app.js?v=0.5.53"></script>
-  <script src="/static/app-search.js?v=0.5.53"></script>
-  <script src="/static/app-user.js?v=0.5.53"></script>
-  <script src="/static/app-download.js?v=0.5.53"></script>
-  <script src="/static/app-history.js?v=0.5.53"></script>
-  <script src="/static/app-settings.js?v=0.5.53"></script>
-  <script src="/static/app-sync.js?v=0.5.53"></script>
-  <script src="/static/app-auto.js?v=0.5.53"></script>
-  <script src="/static/app-live.js?v=0.5.53"></script>
-  <script src="/static/app-self.js?v=0.5.53"></script>
-  <script src="/static/app-preview.js?v=0.5.53"></script>
-  <script src="/static/app-init.js?v=0.5.53"></script>
+  <script src="/static/app-common.js?v=0.5.54"></script>
+  <script src="/static/app.js?v=0.5.54"></script>
+  <script src="/static/app-search.js?v=0.5.54"></script>
+  <script src="/static/app-user.js?v=0.5.54"></script>
+  <script src="/static/app-download.js?v=0.5.54"></script>
+  <script src="/static/app-history.js?v=0.5.54"></script>
+  <script src="/static/app-settings.js?v=0.5.54"></script>
+  <script src="/static/app-sync.js?v=0.5.54"></script>
+  <script src="/static/app-auto.js?v=0.5.54"></script>
+  <script src="/static/app-live.js?v=0.5.54"></script>
+  <script src="/static/app-self.js?v=0.5.54"></script>
+  <script src="/static/app-preview.js?v=0.5.54"></script>
+  <script src="/static/app-init.js?v=0.5.54"></script>
 </body>
 </html>

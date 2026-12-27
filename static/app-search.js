@@ -206,7 +206,7 @@ function renderCurrentItems() {
       }
     } else {
       box.innerHTML = '<div class="empty">' +
-        '<div class="icon"><svg class="i"><use href="#ic-tv"/></svg></div>' +
+        '<div class="icon"><svg class="i"><use href="#ic-dyd-logo"/></svg></div>' +
         '<div>粘贴抖音链接、视频 ID 或作者主页开始搜索</div></div>';
     }
     updateSelectedCount();
