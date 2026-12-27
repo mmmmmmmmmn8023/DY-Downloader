@@ -14,6 +14,7 @@ Cookie 只通过 stdout 交给父进程写入配置，不写日志、不打印�
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import time
@@ -33,6 +34,16 @@ VIEWPORT = {"width": 1000, "height": 700}
 LOGIN_URL = "https://www.douyin.com/user/self"
 LOGIN_READY_TIMEOUT = 35.0   # 等待登录层/二维码
 QR_HARD_TIMEOUT = 150.0      # 二维码生成后最长等待扫码时间
+DEBUG_LOG = os.environ.get("DY_QR_DEBUG_LOG") or "/tmp/dyd_qr_debug.log"
+
+
+def _debug(msg):
+    """临时诊断日志：只记录事件/状态，不记录 Cookie 值。"""
+    try:
+        with open(DEBUG_LOG, "a", encoding="utf-8") as f:
+            f.write("%s %s\n" % (time.strftime("%H:%M:%S"), str(msg)[:320]))
+    except Exception:
+        pass
 
 
 def _emit(obj):
@@ -76,7 +87,9 @@ def _cookie_header(context):
 
 
 def main():
-    state = {"qr_seen": False, "expires_at": 0.0, "last_status": "new"}
+    state = {"qr_seen": False, "expires_at": 0.0, "last_status": "new",
+             "last_raw": "", "last_cookie_names": ""}
+    _debug("worker_start")
     try:
         from playwright.sync_api import sync_playwright
     except Exception as e:
@@ -86,6 +99,7 @@ def main():
         browser = None
         try:
             browser = p.chromium.launch(headless=True, args=LAUNCH_ARGS)
+            _debug("browser_launched")
             context = browser.new_context(
                 user_agent=USER_AGENT, viewport=VIEWPORT, locale="zh-CN",
                 service_workers="block", reduced_motion="reduce")
@@ -128,6 +142,7 @@ def main():
                         pass
                     state["qr_seen"] = True
                     state["expires_at"] = now + expires_in
+                    _debug("get_qrcode qr_len=%d expires_in=%d err=%s" % (len(qr), expires_in, err))
                     _emit({"type": "qr", "image": qr, "expires_in": expires_in})
                 elif "/passport/web/check_qrconnect/" in url:
                     try:
@@ -135,9 +150,14 @@ def main():
                     except Exception:
                         return
                     d = data.get("data") or {}
-                    if d.get("error_code") not in (0, None):
-                        return
                     raw = str(d.get("status") or "").strip().lower()
+                    er = d.get("error_code")
+                    if raw != state["last_raw"] or er not in (0, None):
+                        state["last_raw"] = raw
+                        _debug("check_qrconnect raw=%s err=%s keys=%s" % (
+                            raw, er, ",".join(sorted((d or {}).keys()))[:120]))
+                    if er not in (0, None):
+                        return
                     if raw in ("new", ""):
                         return
                     st = "confirmed" if raw in (
@@ -154,7 +174,9 @@ def main():
             page.on("response", on_response)
             try:
                 page.goto(LOGIN_URL, wait_until="commit", timeout=25000)
+                _debug("goto_done")
             except Exception:
+                _debug("goto_error_or_timeout")
                 pass
 
             start = time.time()
@@ -173,6 +195,7 @@ def main():
                                 page.mouse.click(box["x"] + box["width"] / 2,
                                                  box["y"] + box["height"] / 2)
                                 clicked = True
+                                _debug("fallback_click_login")
                     except Exception:
                         pass
             if not state["qr_seen"]:
@@ -190,6 +213,13 @@ def main():
                              if c.get("value")}
                 except Exception:
                     names = set()
+                key_names = sorted(n for n in names if n in (
+                    "sessionid", "sessionid_ss", "sid_tt", "sid_guard",
+                    "uid_tt", "UIFID", "ttwid", "passport_csrf_token"))
+                sig = ",".join(key_names)
+                if sig != state["last_cookie_names"]:
+                    state["last_cookie_names"] = sig
+                    _debug("cookie_key_names=%s total=%d" % (sig, len(names)))
                 if "sessionid" in names or "sid_tt" in names:
                     try:
                         page.wait_for_timeout(900)
@@ -197,13 +227,17 @@ def main():
                         pass
                     ck = _cookie_header(context)
                     if ck:
+                        _debug("emit_success cookie_len=%d key_names=%s" % (len(ck), sig))
                         _emit({"type": "success", "cookie": ck})
                         return
                 if state["expires_at"] and time.time() > state["expires_at"] + 1:
+                    _debug("expired")
                     _emit({"type": "expired", "message": "二维码已过期，请点击刷新"})
                     return
+            _debug("hard_timeout_expired")
             _emit({"type": "expired", "message": "二维码已过期，请点击刷新"})
         except Exception as e:
+            _debug("worker_error=%s" % _safe_error(e))
             _emit({"type": "error", "error": "扫码登录浏览器异常：%s" % _safe_error(e)})
         finally:
             try:

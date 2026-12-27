@@ -857,7 +857,7 @@ async function startQrLogin() {
     _qrSession = d.session_id || '';
     _qrSetImage(d.image);
     _qrExpireAt = Date.now() + (Number(d.expires_in) || 60) * 1000;
-    _qrSetStatus('请使用抖音 App 扫描二维码');
+    _qrSetStatus('请用抖音 App 扫码，并在手机上确认登录');
     var left = Math.max(0, Math.round((_qrExpireAt - Date.now()) / 1000));
     if (expEl) expEl.textContent = '二维码有效期约 ' + left + ' 秒';
     scheduleQrPoll();
@@ -905,8 +905,8 @@ function scheduleQrPoll() {
         return;
       }
       if (st === 'waiting') _qrSetStatus(d.message || '请使用抖音 App 扫描二维码');
-      else if (st === 'scanned') _qrSetStatus(d.message || '已扫码，请在手机上确认登录');
-      else if (st === 'confirmed') _qrSetStatus(d.message || '已确认，正在保存登录状态…');
+      else if (st === 'scanned') _qrSetStatus('已扫码，请在手机上确认登录');
+      else if (st === 'confirmed') _qrSetStatus('已确认，正在保存登录状态…');
       else if (st === 'expired') {
         _qrSetStatus(d.message || '二维码已过期，请点击刷新');
         if (expEl) expEl.textContent = '';
