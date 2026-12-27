@@ -248,7 +248,7 @@ function renderAutoUsers() {
       ? (liveSess.status === 'stopping' ? '正在停止录制；点击关闭自动录播' : '正在录制，可在直播录制中停止；点击关闭自动录播')
       : (liveOn ? '已开启自动录播，点击关闭' : '开启后该作者开播会自动录制');
     var liveBtn = '<button class="au-live' + ((liveOn || liveRec) ? ' on' : '') + (liveRecDot ? ' rec' : '') + '" data-sec="' + escapeAttr(sec) + '" onclick="event.stopPropagation(); toggleLiveRecord(this.dataset.sec)" title="' +
-      escapeAttr(liveTip) + '"><span class="au-live-dot" aria-hidden="true"></span><svg class="i au-live-icon" aria-hidden="true"><use href="#ic-live"/></svg>' + liveLabel + '</button>';
+      escapeAttr(liveTip) + '"><span class="au-live-dot" aria-hidden="true"></span>' + liveLabel + '</button>';
     var titleText = name + ' UID:' + sec;
     return '<div class="auto-up-item' + (enabled ? ' checked' : '') + '" data-sec="' + escapeAttr(sec) + '" onclick="toggleAutoUp(this.dataset.sec)" title="' + escapeAttr(titleText) + '">' +
       avatar + liveBtn +
