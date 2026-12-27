@@ -51,7 +51,6 @@ from dy.core import account as dy_account, auth, db, item_cache
 from dy.douyin import links as dy_links, user as dy_user, webclient as dy_webclient
 from dy.douyin.client import resolve_text, UA as DY_UA
 from dy.douyin.parser import _media_allowed
-from dy.douyin.qr_login import QR as QR_LOGIN
 from dy.download.downloader import (
     DownloadManager, get_download_base, validate_download_dir,
 )
@@ -319,9 +318,6 @@ class Handler(BaseHTTPRequestHandler):
         cookie_exempt = {
             "/api/logout", "/api/change_password",
             "/api/cookie", "/api/cookie/check",
-            "/api/qr/generate", "/api/qr/poll", "/api/qr/cancel",
-            "/api/login/douyin/start", "/api/login/douyin/poll",
-            "/api/login/douyin/cancel",
             "/api/backup/import",
         }
         if path in cookie_exempt:
@@ -1236,19 +1232,6 @@ def api_cookie_save(h, data):
     if "\r" in ck or "\n" in ck or "\x00" in ck:
         h._error("Cookie 不能包含换行符或空字符", 400, "cookie")
         return
-    QR_LOGIN.close()
-    _store_douyin_cookie(ck)
-    _logger.info("抖音 Cookie 已%s", "更新" if ck else "清除")
-    h._json({"ok": True, "has_cookie": bool(ck), "length": len(ck)})
-
-
-def _store_douyin_cookie(ck):
-    """写入抖音 Cookie 并清理相关缓存（不写日志、不回显 Cookie）。"""
-    ck = "" if ck is None else str(ck).strip()
-    if len(ck) > 20000:
-        raise RuntimeError("Cookie 过长（上限 20000 字符）")
-    if "\r" in ck or "\n" in ck or "\x00" in ck:
-        raise RuntimeError("Cookie 不能包含换行符或空字符")
     db.set_config_values({"douyin_cookie": ck})
     dy_webclient.clear_self_cache()
     dy_account.clear_account_cache()
@@ -1257,6 +1240,8 @@ def _store_douyin_cookie(ck):
             AUTO.clear_fail_states()
         except Exception:
             pass
+    _logger.info("抖音 Cookie 已%s", "更新" if ck else "清除")
+    h._json({"ok": True, "has_cookie": bool(ck), "length": len(ck)})
 
 
 def api_cookie_check(h, data):
@@ -1336,116 +1321,6 @@ def api_self_likes_remove(h, data):
 
 def api_self_favorites_remove(h, data):
     _api_self_remove(h, data, "favorites")
-
-
-# ==================== 抖音扫码登录 ====================
-def api_qr_generate(h, data):
-    try:
-        res = QR_LOGIN.start()
-    except RuntimeError as e:
-        h._json({"ok": False, "error": str(e)[:240]})
-        return
-    except Exception as e:
-        _logger.exception("生成扫码登录二维码异常：%s", str(e)[:120])
-        h._json({"ok": False, "error": "生成二维码失败，详情见服务端日志"})
-        return
-    h._json({"ok": True, **res})
-
-
-def api_qr_poll(h, data):
-    data = data or {}
-    sid = str(data.get("session_id") or "").strip()
-    if not sid:
-        h._error("缺少 session_id", 400)
-        return
-    try:
-        st = QR_LOGIN.poll(sid)
-    except Exception:
-        h._json({"ok": False, "status": "error", "error": "查询扫码状态失败"})
-        return
-    if st.get("status") != "success":
-        h._json({"ok": True, **st})
-        return
-    cookie = QR_LOGIN.take_cookie(sid)
-    if not cookie:
-        h._json({"ok": False, "status": "expired",
-                 "error": "扫码会话已结束，请刷新二维码"})
-        return
-    valid = False
-    msg = ""
-    for attempt in range(2):
-        try:
-            chk = dy_webclient.check_cookie(cookie)
-        except Exception as e:
-            chk = {"valid": False, "message": "Cookie 校验失败：%s" % str(e)[:100]}
-        valid = bool(chk.get("valid"))
-        msg = str(chk.get("message") or "")
-        if valid:
-            break
-        if attempt == 0:
-            time.sleep(1.0)
-    if not valid:
-        QR_LOGIN.close(sid)
-        h._json({"ok": False, "status": "error",
-                 "error": "扫码成功但 Cookie 校验失败：%s" % (msg[:160] or "Cookie 无效")})
-        return
-    prof = {}
-    try:
-        prof = dy_webclient._read_self_cache(cookie, allow_stale=True) or {}
-    except Exception:
-        prof = {}
-    try:
-        _store_douyin_cookie(cookie)
-    except Exception as e:
-        QR_LOGIN.close(sid)
-        _logger.exception("保存扫码登录 Cookie 失败：%s", str(e)[:120])
-        h._json({"ok": False, "status": "error", "error": "保存 Cookie 失败"})
-        return
-    QR_LOGIN.close(sid)
-    _logger.info("抖音 Cookie 已通过登录验证更新")
-    user = {}
-    for k in ("nickname", "uid", "unique_id", "avatar"):
-        v = prof.get(k)
-        if v:
-            user[k] = v
-    h._json({"ok": True, "status": "success", "has_cookie": True, "user": user})
-
-
-def api_qr_cancel(h, data):
-    data = data or {}
-    sid = str(data.get("session_id") or "").strip()
-    QR_LOGIN.close(sid or None)
-    h._json({"ok": True})
-
-
-def api_login_douyin_start(h, data):
-    data = data or {}
-    phone = re.sub(r"[\s-]", "", str(data.get("phone") or ""))
-    password = str(data.get("password") or "")
-    if not re.fullmatch(r"\d{6,15}", phone):
-        h._error("请输入正确的抖音手机号", 400)
-        return
-    if not password or len(password) > 128:
-        h._error("请输入抖音登录密码", 400)
-        return
-    try:
-        res = QR_LOGIN.start_password(phone, password)
-    except RuntimeError as e:
-        h._json({"ok": False, "error": str(e)[:200]})
-        return
-    except Exception:
-        _logger.exception("发起抖音账号密码登录异常")
-        h._json({"ok": False, "error": "发起登录失败，请稍后重试"})
-        return
-    h._json({"ok": True, "session_id": res.get("session_id"), "mode": "password"})
-
-
-def api_login_douyin_poll(h, data):
-    api_qr_poll(h, data)
-
-
-def api_login_douyin_cancel(h, data):
-    api_qr_cancel(h, data)
 
 
 # ==================== 用户主页 ====================
@@ -2190,12 +2065,6 @@ _ROUTES_POST.update({
     "/api/cookie/check": api_cookie_check,
     "/api/self/likes/remove": api_self_likes_remove,
     "/api/self/favorites/remove": api_self_favorites_remove,
-    "/api/qr/generate": api_qr_generate,
-    "/api/qr/poll": api_qr_poll,
-    "/api/qr/cancel": api_qr_cancel,
-    "/api/login/douyin/start": api_login_douyin_start,
-    "/api/login/douyin/poll": api_login_douyin_poll,
-    "/api/login/douyin/cancel": api_login_douyin_cancel,
     "/api/user/resolve": api_user_resolve,
     "/api/auto/config": api_auto_config,
     "/api/auto/users": api_auto_users,
