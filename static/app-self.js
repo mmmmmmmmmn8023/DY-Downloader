@@ -226,9 +226,9 @@ function selfCardHtml(it, source) {
   var sec = String(it.sec_uid || '');
   var isFav = !!(sec && typeof isFavUp === 'function' && isFavUp(sec));
   var favBtn = sec
-    ? '<button class="btn-favup sc-fav-btn' + (isFav ? ' added' : '') + '" data-fav-sec="' + escapeAttr(sec) +
+    ? '<button class="btn-favup sc-fav-btn' + (isFav ? ' added' : '') + '"' + (isFav ? ' disabled' : '') + ' data-fav-sec="' + escapeAttr(sec) +
       '" data-fav-name="' + escapeAttr(author) + '" data-fav-avatar="' + escapeAttr(String(it.avatar || '')) +
-      '" onclick="selfToggleFavAuthor(this)" title="' + escapeAttr(isFav ? '点击从常用作者移除' : '把作者加入常用作者') + '">' +
+      '" onclick="selfToggleFavAuthor(this)" title="' + escapeAttr(isFav ? '已收藏；如需移除请到「常用作者」列表点 ×' : '把作者加入常用作者') + '">' +
       (isFav ? '已收藏' : '收藏作者') + '</button>'
     : '';
   return '<div class="self-card" data-id="' + escapeAttr(id) + '">' +
@@ -255,8 +255,9 @@ function refreshSelfFavButtons() {
     var sec = btns[i].dataset.favSec || '';
     var on = !!(sec && typeof isFavUp === 'function' && isFavUp(sec));
     btns[i].classList.toggle('added', on);
+    btns[i].disabled = on;
     btns[i].textContent = on ? '已收藏' : '收藏作者';
-    btns[i].title = on ? '点击从常用作者移除' : '把作者加入常用作者';
+    btns[i].title = on ? '已收藏；如需移除请到「常用作者」列表点 ×' : '把作者加入常用作者';
   }
 }
 

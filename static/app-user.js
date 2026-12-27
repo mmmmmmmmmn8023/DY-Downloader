@@ -645,7 +645,8 @@ function addFavUpEntry(sec, nickname, avatar, existed) {
 function toggleFavUpAuthor(sec_uid, nickname, avatar) {
   var sec = String(sec_uid || '').trim();
   if (!sec) { showToast('当前没有可收藏的作者', 'warn'); return; }
-  if (isFavUp(sec)) { removeFavUp(sec); return; }
+  // 已收藏后按钮禁用；移除只从「常用作者」列表的 × 入口走
+  if (isFavUp(sec)) return;
   var entry = addFavUpEntry(sec, nickname, avatar, false);
   showToast('已收藏 · ' + entry.nickname);
 }
