@@ -580,8 +580,8 @@ function renderFavUps() {
     return '<div class="fav-up-item" data-sec="' + escapeAttr(sec) + '" onclick="openUserBySecUid(this.dataset.sec)" title="' + escapeAttr(name) + '">' +
       face +
       '<span class="fav-up-name">' + escapeHtml(name) + '</span>' +
-      '<span class="fav-up-del" data-sec="' + escapeAttr(sec) + '" onclick="event.stopPropagation();removeFavUp(this.dataset.sec)" title="移除">' +
-        '<svg class="i"><use href="#ic-x"/></svg></span>' +
+      '<button type="button" class="fav-up-del" data-sec="' + escapeAttr(sec) + '" onclick="event.stopPropagation();removeFavUp(this.dataset.sec)" title="移除" aria-label="移除 ' + escapeAttr(name) + '">' +
+        '<svg class="i"><use href="#ic-x"/></svg></button>' +
     '</div>';
   }).join('');
   _updateFavUpMore();

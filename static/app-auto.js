@@ -238,30 +238,21 @@ function renderAutoUsers() {
     var avatar = u.avatar
       ? '<img class="au-avatar" src="' + escapeAttr(avatarImageUrl(u.avatar, 160)) + '" alt="" onerror="thumbError(this,\'avatar\')"><span class="au-avatar" style="display:none;align-items:center;justify-content:center;background:#fe2c55;color:#fff;font-size:11px;">' + init + '</span>'
       : '<span class="au-avatar" style="display:flex;align-items:center;justify-content:center;background:#fe2c55;color:#fff;font-size:11px;">' + init + '</span>';
-    var errBadge = u.last_error ? '<span class="au-live" style="color:#f0883e;border-color:#f0883e;" title="' + escapeAttr(String(u.last_error)) + '">异常</span>' : '';
-    var cdMin = Number(u.cooldown_remaining_minutes || 0);
-    var cdBadge = cdMin > 0
-      ? '<span class="au-live" style="color:#f0883e;border-color:#f0883e;" title="风控冷却中，剩余约 ' + cdMin + ' 分钟">冷却' + cdMin + '分</span>'
-      : '';
-    var blockedCount = Number(u.blocked_count || 0);
-    var blockedBadge = blockedCount > 0
-      ? '<button class="au-live" data-sec="' + escapeAttr(sec) + '" onclick="event.stopPropagation(); unblockAutoUser(this.dataset.sec)" style="color:#f0883e;border-color:#f0883e;" title="永久失败作品，自动监控会跳过；点击清除后重新尝试">失败' + blockedCount + '</button>'
-      : '';
     var liveOn = !!u.live_record;
     var liveSess = (typeof liveSessionsBySec !== 'undefined' && liveSessionsBySec)
       ? liveSessionsBySec[sec] : null;
     var liveRec = !!(liveSess && (liveSess.status === 'recording' || liveSess.status === 'stopping'));
-    var liveLabel = liveSess && liveSess.status === 'recording' ? '录制中'
-      : (liveSess && liveSess.status === 'stopping' ? '停止中' : '录播');
+    var liveLabel = '录播';
+    var liveRecDot = !!(liveSess && liveSess.status === 'recording');
     var liveTip = liveRec
       ? (liveSess.status === 'stopping' ? '正在停止录制；点击关闭自动录播' : '正在录制，可在直播录制中停止；点击关闭自动录播')
       : (liveOn ? '已开启自动录播，点击关闭' : '开启后该作者开播会自动录制');
-    var liveBtn = '<button class="au-live' + ((liveOn || liveRec) ? ' on' : '') + '" data-sec="' + escapeAttr(sec) + '" onclick="event.stopPropagation(); toggleLiveRecord(this.dataset.sec)" title="' +
-      escapeAttr(liveTip) + '"><svg class="i"><use href="#ic-live"/></svg>' + liveLabel + '</button>';
+    var liveBtn = '<button class="au-live' + ((liveOn || liveRec) ? ' on' : '') + (liveRecDot ? ' rec' : '') + '" data-sec="' + escapeAttr(sec) + '" onclick="event.stopPropagation(); toggleLiveRecord(this.dataset.sec)" title="' +
+      escapeAttr(liveTip) + '"><span class="au-live-dot" aria-hidden="true"></span><svg class="i au-live-icon" aria-hidden="true"><use href="#ic-live"/></svg>' + liveLabel + '</button>';
     var titleText = name + ' UID:' + sec;
     return '<div class="auto-up-item' + (enabled ? ' checked' : '') + '" data-sec="' + escapeAttr(sec) + '" onclick="toggleAutoUp(this.dataset.sec)" title="' + escapeAttr(titleText) + '">' +
-      avatar + '<span class="au-name">' + escapeHtml(name) + '</span>' + errBadge + cdBadge + blockedBadge + liveBtn +
-      '<button class="au-remove" data-sec="' + escapeAttr(sec) + '" onclick="event.stopPropagation(); removeAutoUp(this.dataset.sec)" title="移出列表">&times;</button>' +
+      avatar + liveBtn +
+      '<button type="button" class="au-remove" data-sec="' + escapeAttr(sec) + '" onclick="event.stopPropagation(); removeAutoUp(this.dataset.sec)" title="移出列表" aria-label="移除 ' + escapeAttr(name) + '"><svg class="i"><use href="#ic-x"/></svg></button>' +
     '</div>';
   }).join('');
   _updateAutoUpMore();
