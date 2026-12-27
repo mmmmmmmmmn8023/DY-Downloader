@@ -1050,6 +1050,43 @@ def api_resolve(h, data):
     h._json({"ok": True, "items": items, "errors": errors})
 
 
+def api_video_resolve(h, data):
+    """搜索单个视频：只接受一个视频链接/分享文案或 15~25 位视频 ID。"""
+    data = data or {}
+    text = str(data.get("text") or data.get("url") or data.get("aweme_id") or "").strip()
+    if not text:
+        h._error("请输入抖音视频链接或视频 ID", 400)
+        return
+    low = text.lower()
+    if ("douyin.com/user/" in low or "iesdouyin.com/share/user/" in low
+            or (text.startswith("MS4wLjAB") and "http" not in low)):
+        h._error("这是作者主页链接，请使用作者主页搜索", 400)
+        return
+    urls = dy_links.extract_urls(text)
+    stripped = text
+    for u in urls:
+        stripped = stripped.replace(u, " ")
+    ids = []
+    for m in dy_links.RAW_ID_RE.finditer(stripped):
+        value = m.group(1)
+        if value not in ids:
+            ids.append(value)
+    if len(urls) + len(ids) > 1:
+        h._error("一次只能解析一个视频，请只输入一个视频链接或视频 ID", 400)
+        return
+    if not urls and not ids:
+        h._error("请输入抖音视频链接或 15–25 位视频 ID", 400)
+        return
+    cfg = db.get_config()
+    items, errors = resolve_text(text, cfg, max_links=1)
+    if not items:
+        h._json({"ok": False, "items": [], "errors": errors,
+                 "error": errors[0] if errors else "视频解析失败"}, 400)
+        return
+    item = items[0]
+    h._json({"ok": True, "item": item, "items": [item], "errors": errors})
+
+
 def api_download(h, data):
     raw = str(data.get("url") or data.get("text") or "").strip()
     if not raw:
@@ -2064,6 +2101,7 @@ _ROUTES_POST.update({
     "/api/logout": api_logout,
     "/api/change_password": api_change_password,
     "/api/resolve": api_resolve,
+    "/api/video/resolve": api_video_resolve,
     "/api/download": api_download,
     "/api/cancel": api_cancel,
     "/api/retry": api_retry,

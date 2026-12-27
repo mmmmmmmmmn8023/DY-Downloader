@@ -194,6 +194,7 @@ Cookie 只保存在数据库配置中，接口不会明文返回。
 
 - **作品解析**：优先请求签名详情接口 `/aweme/v1/web/aweme/detail/`；无 Cookie、签名失败、接口空数据、
   作品不可见或媒体缺失时自动回退分享页 `_ROUTER_DATA` 解析。
+- **签名**：A-Bogus 覆盖所有请求；只有受保护路径附加 WebSign/UIFID，优先使用 Cookie 中的真实 msToken，缺失时才生成临时 msToken。
 - **解析缓存**：成功解析的 item 在内存中缓存 5 分钟（最多 256 条）；`/api/resolve`、作者作品列表、
   我的列表都会写入缓存。手动下载携带 `aweme_id` 时优先命中缓存，避免重复请求详情接口。
 - **下载全部**：作者主页点击「下载全部」先选范围（全部作品 / 仅视频 / 仅图文，默认跟随当前筛选），
@@ -256,6 +257,7 @@ Cookie 只保存在数据库配置中，接口不会明文返回。
 ## 功能
 
 - 粘贴分享短链 / 视频链接 / 图文 note 链接 / 分享文案，支持一次多个
+- 搜索框输入单个视频链接或 15–25 位视频 ID 时按单视频解析，只展示一个视频；也支持作者主页链接
 - 视频 MP4 下载；图文多图、文案、封面落盘
 - **共创视频**：解析 `cooperation_info`，保存共创作者；作品按主作者 `author` 落盘；
   历史/动态/收藏卡片显示「共创」标签
@@ -277,7 +279,7 @@ Cookie 只保存在数据库配置中，接口不会明文返回。
 - **鉴权**：除 `/api/health`、`/api/me`、`/api/login` 外都需令牌（`X-Access-Token` 头，或 `dydl_token` Cookie）；
 - **Cookie 门**：除登录/账号/备份导入等少数接口外，未配置抖音 Cookie 时返回 403 `need_cookie`；
 - **GET**：`/api/status` `/api/history` `/api/auto/status` `/api/sync/status` `/api/live/status` `/api/config` `/api/thumbnail` 等
-- **POST**：`/api/resolve` `/api/download` `/api/retry` `/api/cancel` `/api/auto/users` `/api/auto/check` 等
+- **POST**：`/api/resolve` `/api/video/resolve` `/api/download` `/api/retry` `/api/cancel` `/api/auto/users` `/api/auto/check` 等
 - **我的列表移除**：`POST /api/self/likes/remove`、`POST /api/self/favorites/remove`（`{aweme_id, aweme_type}`），调用抖音取消点赞/取消收藏接口
 - **写接口**校验同源（Origin/Referer），防跨站请求；请求体上限 4MB。
 

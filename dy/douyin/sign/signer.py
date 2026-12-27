@@ -56,6 +56,39 @@ _DETAIL_API = "https://www.douyin.com/aweme/v1/web/aweme/detail/"
 _DIGG_API = "https://www.douyin.com/aweme/v1/web/commit/item/digg/"
 _COLLECT_API = "https://www.douyin.com/aweme/v1/web/aweme/collect/"
 
+# 抖音只对部分接口要求 x-secsdk-web-signature。与公开实现保持一致，
+# 其他接口只带 a_bogus；这样 Cookie 缺少 UIFID 时也不会把未受保护接口全部拦死。
+_SIGN_PROTECTED_PATHS = frozenset({
+    "/aweme/v1/web/aweme/detail/",
+    "/aweme/v1/web/aweme/post/",
+    "/aweme/v1/web/aweme/favorite/",
+    "/aweme/v1/web/aweme/listcollection/",
+    "/aweme/v1/web/aweme/collect/",
+    "/aweme/v1/web/mix/aweme/",
+    "/aweme/v1/web/tab/feed/",
+    "/aweme/v1/web/mix/list/",
+    "/aweme/v1/web/music/aweme/",
+    "/aweme/v1/web/music/list/",
+    "/aweme/v1/web/mix/detail/",
+    "/aweme/v1/web/mix/listcollection/",
+    "/aweme/v1/web/music/detail/",
+    "/aweme/v1/web/collects/list/",
+    "/aweme/v1/web/collects/video/list/",
+    "/aweme/v1/web/commit/item/digg/",
+})
+
+
+def _is_sign_protected(url):
+    try:
+        path = urllib.parse.urlsplit(str(url or "")).path or "/"
+    except Exception:
+        return False
+    if not path.startswith("/"):
+        path = "/" + path
+    if not path.endswith("/"):
+        path += "/"
+    return path in _SIGN_PROTECTED_PATHS
+
 
 def _fake_ms_token():
     rng = random.SystemRandom()
@@ -181,23 +214,29 @@ def build_collect_params():
     return _build_write_params()
 
 
-def sign_query(params, body="", cookie=""):
-    """返回 (signed_query, signed_headers)。body 必须是实际发送的字节串。"""
+def sign_query(params, body="", cookie="", url=""):
+    """返回 (signed_query, signed_headers)。body 必须是实际发送的字节串。
+
+    所有请求都会带 A-Bogus；只有受保护路径才附加 WebSign/UIFID，
+    并且优先使用 Cookie 中的真实 msToken（缺失时才生成临时值）。
+    """
     cookie = str(cookie or "").strip()
     if not cookie:
         raise RuntimeError("Cookie 为空，无法生成签名")
     cookies = _cookie_dict(cookie)
-    uifid = websign.pick_uifid(cookies) or ""
-    if not uifid:
-        raise RuntimeError("Cookie 缺少 UIFID，无法生成抖音安全签名，请重新获取 Cookie")
     qp = dict(params or {})
     if not qp.get("msToken"):
-        qp["msToken"] = _fake_ms_token()
+        qp["msToken"] = cookies.get("msToken") or _fake_ms_token()
     query = urllib.parse.urlencode(qp)
     bogus = ABogus(SIGN_USER_AGENT, browser_info=_BROWSER_INFO).get_value(
         query, body=str(body or "")
     )
     signed = "%s&a_bogus=%s" % (query, urllib.parse.quote(bogus, safe=""))
+    if not _is_sign_protected(url):
+        return signed, {}
+    uifid = websign.pick_uifid(cookies) or ""
+    if not uifid:
+        raise RuntimeError("Cookie 缺少 UIFID，无法生成抖音安全签名，请重新获取 Cookie")
     pairs = [_split_pair(p) for p in signed.split("&") if p]
     web_id = cookies.get("s_v_web_id") or ""
     if web_id:
@@ -264,7 +303,7 @@ def request_likes(sec_uid, cursor=0, count=18, *, cookie, timeout=25,
                   proxy=None, verify=True):
     """请求点赞列表；返回 (http_status, json_dict_or_None, text_snippet)。"""
     params = build_likes_params(sec_uid, cursor, count)
-    signed_query, extra = sign_query(params, cookie=cookie)
+    signed_query, extra = sign_query(params, cookie=cookie, url=_LIKES_API)
     headers = _headers(
         cookie,
         referer="https://www.douyin.com/user/%s?showTab=like" % urllib.parse.quote(
@@ -284,7 +323,8 @@ def request_bookmarks(cursor=0, count=18, *, cookie, timeout=25,
         max(1, min(50, int(count or 18))),
         max(0, int(cursor or 0)),
     )
-    signed_query, extra = sign_query(build_bookmarks_params(), body=body, cookie=cookie)
+    signed_query, extra = sign_query(
+        build_bookmarks_params(), body=body, cookie=cookie, url=_BOOKMARKS_API)
     headers = _headers(
         cookie,
         referer=("https://www.douyin.com/user/self"
@@ -302,7 +342,7 @@ def request_bookmarks(cursor=0, count=18, *, cookie, timeout=25,
 
 def _get_signed(api, params, sec_uid, *, cookie, timeout=25,
                 proxy=None, verify=True):
-    signed_query, extra = sign_query(params, cookie=cookie)
+    signed_query, extra = sign_query(params, cookie=cookie, url=api)
     headers = _headers(
         cookie,
         referer="https://www.douyin.com/user/%s" % urllib.parse.quote(
@@ -334,7 +374,7 @@ def request_detail(aweme_id, *, cookie, timeout=25, proxy=None, verify=True):
     """请求单个作品详情；返回 (http_status, json_dict_or_None, text_snippet)。"""
     aid = str(aweme_id or "").strip()
     params = build_detail_params(aid)
-    signed_query, extra = sign_query(params, cookie=cookie)
+    signed_query, extra = sign_query(params, cookie=cookie, url=_DETAIL_API)
     headers = _headers(
         cookie,
         referer="https://www.douyin.com/video/%s" % urllib.parse.quote(aid, safe=""),
@@ -348,7 +388,7 @@ def request_detail(aweme_id, *, cookie, timeout=25, proxy=None, verify=True):
 def _post_signed(api, params, body, referer, *, cookie, timeout=25,
                  proxy=None, verify=True):
     """带签名的 form POST（点赞/收藏等写操作）。返回 (http_status, json_or_None, snippet)。"""
-    signed_query, extra = sign_query(params, body=body, cookie=cookie)
+    signed_query, extra = sign_query(params, body=body, cookie=cookie, url=api)
     headers = _headers(
         cookie,
         referer=referer,

@@ -353,11 +353,12 @@ function renderAuthorCard(items) {
 async function doSearch() {
   var input = document.getElementById('searchInput');
   var text = input ? input.value.trim() : '';
-  if (!text) { showToast('请先粘贴抖音链接或分享文案', 'warn'); return; }
+  if (!text) { showToast('请先输入抖音视频链接或视频 ID', 'warn'); return; }
   if (typeof isUserInput === 'function' && isUserInput(text)) {
     await doUserSearch(text);
     return;
   }
+  var singleVideo = isSingleVideoInput(text);
   var btn = document.getElementById('searchBtn');
   var seq = ++searchSeq;
   var content = document.getElementById('content');
@@ -371,11 +372,14 @@ async function doSearch() {
   if (tabsEl) tabsEl.classList.add('hidden');
   var card = document.getElementById('userCard');
   if (card) card.classList.add('hidden');
-  if (content) content.innerHTML = '<div class="loading"><div class="spinner"></div>正在解析链接…</div>';
+  if (content) content.innerHTML = '<div class="loading"><div class="spinner"></div>' +
+    (singleVideo ? '正在解析视频…' : '正在解析链接…') + '</div>';
   try {
-    var d = await api('/api/resolve', { method: 'POST', body: JSON.stringify({ text: text }) });
+    var endpoint = singleVideo ? '/api/video/resolve' : '/api/resolve';
+    var d = await api(endpoint, { method: 'POST', body: JSON.stringify({ text: text }) });
     if (seq !== searchSeq) return;
     parsedItems = (d.items || []).map(normalizeItem);
+    if (singleVideo) parsedItems = parsedItems.slice(0, 1);
     lastResolveErrors = d.errors || [];
     selectedIds = new Set();
     currentTab = 'all';
@@ -407,10 +411,37 @@ async function doSearch() {
     if (content) {
       content.innerHTML = '<div class="empty"><div class="icon"><svg class="i i-warn"><use href="#ic-error"/></svg></div>' +
         '<div>' + escapeHtml(e.message || '解析失败') + '</div>' +
-        '<div class="empty-hint">请检查链接是否有效、作品是否公开</div></div>';
+        '<div class="empty-hint">' + (singleVideo
+          ? '请检查视频链接或视频 ID 是否正确、作品是否公开'
+          : '请检查链接是否有效、作品是否公开') + '</div></div>';
     }
     showToast(e.message || '解析失败', 'err');
   } finally {
     if (seq === searchSeq && btn) { btn.disabled = false; btn.textContent = '搜索'; }
   }
+}
+
+function isSingleVideoInput(text) {
+  var t = String(text || '').trim();
+  if (!t) return false;
+  var urls = t.match(/https?:\/\/[^\s<>"'，。！？、）)]+/gi) || [];
+  var cleaned = t;
+  urls.forEach(function (u) { cleaned = cleaned.split(u).join(' '); });
+  var ids = [];
+  var re = /(?:^|\D)(\d{15,25})(?!\d)/g;
+  var m;
+  while ((m = re.exec(cleaned)) !== null) {
+    if (ids.indexOf(m[1]) < 0) ids.push(m[1]);
+  }
+  if (urls.length === 1 && ids.length === 0) {
+    var u = urls[0].toLowerCase();
+    if (/douyin\.com\/user\//i.test(u) || /\/share\/user\//i.test(u)) return false;
+    if (/v\.douyin\.com\//i.test(u) || /douyin\.com\/(video|note|slides)\//i.test(u)
+        || /\/share\/(video|note|slides)\//i.test(u)
+        || /[?&](modal_id|vid|item_id)=\d{15,25}/i.test(u)) {
+      return true;
+    }
+    return false;
+  }
+  return urls.length === 0 && ids.length === 1;
 }
