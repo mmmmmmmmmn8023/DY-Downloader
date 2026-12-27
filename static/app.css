@@ -3235,7 +3235,7 @@
 .user-load-more-wrap .btn-secondary { min-width: 140px; }
 
 @media (max-width: 640px) {
-  .fav-up-add { min-height: 30px; padding: 4px 10px; }
+  /* 收藏当前按钮沿用默认 32px 高，与 BLD 统一（不要在这里单独缩小） */
   .user-load-more-wrap .btn-secondary { min-width: 120px; }
 }
 
