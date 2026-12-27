@@ -152,13 +152,27 @@ def main():
                     d = data.get("data") or {}
                     raw = str(d.get("status") or "").strip().lower()
                     er = d.get("error_code")
+                    desc = str(d.get("description") or "").strip()
                     if raw != state["last_raw"] or er not in (0, None):
                         state["last_raw"] = raw
-                        _debug("check_qrconnect raw=%s err=%s keys=%s" % (
-                            raw, er, ",".join(sorted((d or {}).keys()))[:120]))
+                        _debug("check_qrconnect raw=%s err=%s desc=%s keys=%s" % (
+                            raw, er, desc[:100],
+                            ",".join(sorted((d or {}).keys()))[:120]))
                     if er not in (0, None):
+                        # 非零错误码（如 2046 安全验证/登录校验不通过）：明确报错，
+                        # 不能静默忽略，否则前端会一直停在等待扫码。
+                        msg = desc[:160] if desc else "抖音登录校验未通过"
+                        _debug("check_qrconnect_fatal err=%s" % er)
+                        _emit({"type": "error",
+                               "error": "%s（error_code=%s）" % (msg, er)})
+                        state["fatal"] = True
                         return
                     if raw in ("new", ""):
+                        return
+                    if any(x in raw for x in ("expire", "cancel", "invalid", "fail")):
+                        _debug("check_qrconnect_expired raw=%s" % raw)
+                        _emit({"type": "expired", "message": "二维码已失效，请点击刷新"})
+                        state["fatal"] = True
                         return
                     st = "confirmed" if raw in (
                         "confirmed", "success", "confirm", "logined", "login") else "scanned"
@@ -208,6 +222,8 @@ def main():
                     page.wait_for_timeout(400)
                 except Exception:
                     pass
+                if state.get("fatal"):
+                    return
                 try:
                     names = {str(c.get("name") or "") for c in context.cookies()
                              if c.get("value")}
