@@ -156,7 +156,6 @@ function itemCard(it) {
       };
       coverHtml = '<div class="dy-cover-wrap">' +
         '<img class="dy-cover" src="' + escapeAttr(coverSrc) + '" alt="' + escapeAttr(title) + '" title="' + escapeAttr(title) + '" loading="lazy" onclick="openDydVideo(this.closest(\'.dynamic-card\').dataset.id)" onerror="thumbError(this,\'hide\')">' +
-        typeBadge +
         '<span class="dy-duration">' + escapeHtml(it.duration_sec ? fmtDuration(it.duration_sec) : '视频') + '</span>' +
         '</div>';
     }
@@ -167,14 +166,14 @@ function itemCard(it) {
       : '';
     coverHtml = '<div class="dy-cover-wrap">' +
       '<img class="dy-cover" src="' + escapeAttr(thumbUrl(images[0])) + '" alt="' + escapeAttr(title) + '" title="' + escapeAttr(title) + '" loading="lazy" onclick="openDydGallery(this.closest(\'.dynamic-card\').dataset.id, 0)" onerror="thumbError(this,\'hide\')">' +
-      typeBadge + imageCount +
+      imageCount +
       '</div>';
   }
   return '<div class="card dynamic-card kind-' + kind + (checked ? ' selected' : '') + '" data-id="' + escapeAttr(id) + '">' +
     '<div class="dy-header-wrap"><div class="dy-header">' +
       checkbox +
       (it.pinned ? '<span class="dy-pinned">置顶</span>' : '') +
-      (hasImage ? '' : typeBadge) +
+      typeBadge +
       coopBadge +
       '<span class="dy-time">' + escapeHtml(timeStr) + '</span>' +
     '</div></div>' +

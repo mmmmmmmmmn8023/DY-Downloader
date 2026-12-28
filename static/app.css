@@ -1061,8 +1061,7 @@
     .dynamic-card.kind-image .dy-image-count{
       position: absolute;
       top: 6px;
-      left: 6px;
-      right: auto;
+      right: 6px;
       z-index: 1;
       padding: 2px 8px;
       border-radius: 999px;
@@ -1215,13 +1214,6 @@
     /* 卡片整体在 :where(...) 里设了 -webkit-touch-callout:none / user-select:none
        （为防止点按钮时长按选字弹菜单），但缩略图/封面需要支持长按保存图片，
        这里对卡片内图片显式还原这些属性。 */
-    .dynamic-card .dy-cover-wrap .dy-type{
-      position: absolute;
-      top: 6px;
-      right: 6px;
-      z-index: 2;
-      pointer-events: none;
-    }
     .dynamic-card .dy-cover, .dynamic-card .dy-images img{
       -webkit-touch-callout: default;
       -webkit-user-select: auto;
