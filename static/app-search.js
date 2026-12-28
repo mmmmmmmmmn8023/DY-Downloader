@@ -156,8 +156,9 @@ function itemCard(it) {
         cover: it.preview_cover || it.cover || ''
       };
       coverHtml = '<div class="dy-cover-wrap">' +
-        '<img class="dy-cover" src="' + escapeAttr(coverSrc) + '" alt="' + escapeAttr(title) + '" title="' + escapeAttr(title) + '" loading="lazy" onclick="openDydVideo(this.closest(\'.dynamic-card\').dataset.id)" onerror="thumbError(this,\'hide\')">' +
+        '<img class="dy-cover" src="' + escapeAttr(coverSrc) + '" data-preview="' + escapeAttr(it.preview_cover || it.cover || '') + '" alt="' + escapeAttr(title) + '" title="' + escapeAttr(title) + '" loading="lazy" onclick="previewImage(this.dataset.preview)" onerror="thumbError(this,\'hide\')">' +
         '<span class="dy-duration">' + escapeHtml(it.duration_sec ? fmtDuration(it.duration_sec) : '视频') + '</span>' +
+        '<button type="button" class="dy-play-btn" onclick="event.stopPropagation();openDydVideo(this.closest(\'.dynamic-card\').dataset.id)" aria-label="播放视频" title="播放视频"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor"/></svg></button>' +
         '</div>';
     }
   } else if (images.length) {

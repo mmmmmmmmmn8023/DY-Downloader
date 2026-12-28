@@ -1425,6 +1425,31 @@
       pointer-events: none;
       line-height: 1.5;
     }
+    .dy-play-btn{
+      position: absolute;
+      left: 8px;
+      bottom: 8px;
+      z-index: 2;
+      width: 30px;
+      height: 30px;
+      padding: 0;
+      border-radius: 50%;
+      border: 1px solid rgba(255,255,255,0.28);
+      background: rgba(0,0,0,0.62);
+      color: #fff;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      -webkit-backdrop-filter: blur(4px);
+      backdrop-filter: blur(4px);
+      -webkit-tap-highlight-color: transparent;
+    }
+    .dy-play-btn svg{ width: 14px; height: 14px; display: block; margin-left: 1px; }
+    @media (hover:hover) and (pointer:fine){
+      .dy-play-btn:hover{ border-color: #fe2c55; color: #fe2c55; }
+    }
+    .dy-play-btn:active{ border-color: #fe2c55; color: #fe2c55; }
 
     /* ===== 下载进度面板 ===== */
     .download-panel{
@@ -3079,6 +3104,8 @@ body.cookie-gated{ overflow: hidden; }
   .dyn-grid .dynamic-card .dy-header{ gap: 3px; }
   .dyn-grid .dynamic-card .dy-type, .dyn-grid .dynamic-card .dy-pinned{ font-size: 10px; padding: 1px 5px; }
   .dyn-grid .dynamic-card .dy-time{ font-size: 9px; }
+  .dyn-grid .dynamic-card .dy-play-btn{ width: 26px; height: 26px; left: 6px; bottom: 6px; }
+  .dyn-grid .dynamic-card .dy-play-btn svg{ width: 12px; height: 12px; }
   .dyn-grid .dynamic-card .dy-title-wrap{ min-height: 32px; }
   .dyn-grid .dynamic-card .dy-title{ font-size: 12px; line-height: 1.4; }
   .dyn-grid .dynamic-card .dy-text{ font-size: 11px; line-height: 1.45; }
