@@ -98,7 +98,7 @@ function thumbUrl(url) {
   }
 }
 
-// 头像专用：走本地 /api/thumbnail 的 avatar 小缓存（30MB/30天 WebP）；
+// 头像专用：走本地 /api/thumbnail 的 avatar 小缓存（30MB/7天 WebP）；
 // 仅头像类使用；搜索候选/封面/多图/预览不走这里。
 function avatarImageUrl(url, width) {
   var raw = _normalizeThumbUrl(url);

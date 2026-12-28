@@ -2291,6 +2291,9 @@
     }
     .video-preview-error{ min-height: 18px; color: #f85149; font-size: 12px; text-align: center; }
     body.video-preview-open{ overflow: hidden; }
+    body.img-preview-open{ overflow: hidden; }
+    body.self-open{ overflow: hidden; }
+    body.self-open .download-panel{ display: none; }
     @media (max-width: 680px){
       .video-preview-overlay{ padding: 10px; }
       .video-preview-stage{ width: 100%; max-height: 94dvh; gap: 8px; }
@@ -2315,6 +2318,7 @@
       --bg: #0d1117;
       --text: #e6edf3;
       --border: #30363d;
+      --pink: #fe2c55;
     }
     
     .item-checkbox{

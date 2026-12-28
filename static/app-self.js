@@ -2,6 +2,7 @@
 
 var selfProfile = null;
 var selfProfileLoading = false;
+var selfProfileSeq = 0;
 var selfProfileError = '';
 var selfViewOpen = false;
 var selfActiveTab = 'likes';
@@ -62,9 +63,11 @@ async function loadSelfProfile(force) {
     return;
   }
   selfProfileLoading = true;
+  var _pseq = ++selfProfileSeq;
   try {
     var url = '/api/self/info' + (force ? '?refresh=1' : '');
     var d = await api(url);
+    if (_pseq !== selfProfileSeq) return;
     if (d && d.ok && d.logged_in && d.profile) {
       var prev = selfProfile || {};
       var prevId = String(prev.uid || prev.sec_uid || prev.unique_id || '');
@@ -80,8 +83,10 @@ async function loadSelfProfile(force) {
       resetSelfData();
     }
   } catch (e) {
+    if (_pseq !== selfProfileSeq) return;
     selfProfileError = (e && e.message) || '读取失败';
   } finally {
+    if (_pseq !== selfProfileSeq) return;
     selfProfileLoading = false;
     renderSelfChip();
     if (selfViewOpen) {
@@ -110,6 +115,9 @@ function onCookieStatusRefreshed(hasCookie) {
 }
 
 function resetSelfData() {
+  // 递增而不是归零：旧账号在途请求的 seq 不能与重置后的新请求撞号。
+  selfProfileSeq++;
+  selfProfileLoading = false;
   selfProfile = null;
   selfItems = { likes: [], favorites: [] };
   selfCursor = { likes: 0, favorites: 0 };
@@ -118,7 +126,8 @@ function resetSelfData() {
   selfLoadingTab = { likes: false, favorites: false };
   selfError = { likes: '', favorites: '' };
   selfPage = { likes: 1, favorites: 1 };
-  selfSeq = { likes: 0, favorites: 0 };
+  selfSeq.likes = (selfSeq.likes || 0) + 1;
+  selfSeq.favorites = (selfSeq.favorites || 0) + 1;
   selfFavFolderId = '';
   selfFavFolders = [];
   selfFavFoldersLoaded = false;
@@ -618,6 +627,8 @@ async function removeSelfItem(btn) {
 
 document.addEventListener('keydown', function (e) {
   if ((e.key === 'Escape' || e.key === 'Esc') && selfViewOpen) {
+    // 确认框/预览等更高层弹层打开时交给通用 Esc 逻辑，不能先把「我的」关掉。
+    if (document.querySelector('.modal-overlay.show, .img-preview-overlay.show, .video-preview-overlay.show')) return;
     e.preventDefault();
     e.stopPropagation();
     closeSelfView();

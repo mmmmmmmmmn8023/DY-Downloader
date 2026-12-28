@@ -100,6 +100,7 @@ function openImagePreview(images, startIndex) {
   preloadPreviewAround(previewIndex);
   const overlay = document.getElementById("imgPreview");
   if (overlay) overlay.classList.add("show");
+  document.body.classList.add("img-preview-open");
   renderImagePreview();
 }
 
@@ -118,7 +119,11 @@ function renderImagePreview() {
       if (token !== previewLoadToken) return;
       if ((previewImages[previewIndex] || "") !== url) return;
       if (overlay) overlay.classList.remove("loading");
-      if (!loaded) return;
+      if (!loaded) {
+        // 失败时不能把上一张旧图留在屏幕上冒充当前图。
+        img.removeAttribute("src");
+        return;
+      }
       img.src = url;
     });
   } else if (overlay) {
@@ -143,6 +148,7 @@ function imagePreviewStep(delta) {
 function closeImagePreview() {
   const overlay = document.getElementById("imgPreview");
   if (overlay) overlay.classList.remove("show");
+  document.body.classList.remove("img-preview-open");
   if (overlay) overlay.classList.remove("loading");
   previewLoadToken++;
   const img = document.getElementById("imgPreviewImg");

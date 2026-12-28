@@ -16,6 +16,7 @@ document.addEventListener('keydown', function (e) {
     ['autoModal', closeAutoModal],
     ['syncModal', closeSyncModal],
     ['liveModal', closeLiveModal],
+    ['dlAllScopeModal', closeDlAllScope],
     ['historyView', closeHistoryView]
   ];
   for (var i = 0; i < closers.length; i++) {
@@ -64,6 +65,7 @@ document.addEventListener('click', function (e) {
       ['autoModal', closeAutoModal, 'modal'],
       ['syncModal', closeSyncModal, 'modal'],
       ['liveModal', closeLiveModal, 'modal'],
+      ['dlAllScopeModal', closeDlAllScope, 'modal'],
       ['historyView', closeHistoryView, 'history'],
       ['imgPreview', closeImagePreview, 'modal'],
       ['videoPreview', closeVideoPreview, 'modal'],

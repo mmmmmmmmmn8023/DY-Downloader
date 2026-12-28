@@ -83,6 +83,7 @@ function getCurrentAuthorInfo() {
 }
 
 function resetUserPageState() {
+  if (typeof _setPagerLoading === 'function') _setPagerLoading(false);
   userPage = 1;
   userTotal = 0;
   userTotalPages = 1;
@@ -233,7 +234,7 @@ async function ensureCookieGate() {
       if (gst) gst.textContent = '请粘贴抖音 Cookie 后点击「保存并验证」';
       return false;
     }
-    // 过期只变橙灯并提示；接口返回 403 时再弹门禁，避免网络/风控异常把整页锁死
+    // 过期只变橙灯并提示，不主动锁整页；只有完全未设置 Cookie 时才由接口 403 触发门禁，避免网络/风控异常把整页锁死
     if (cinfo.reason === 'expired') {
       showToast('Cookie 已过期，请重新设置', 'warn');
     } else if (cinfo.reason === 'blocked') {
@@ -500,6 +501,20 @@ function readLocalFavUps() {
   } catch (e) { return []; }
 }
 
+// 常用作者淘汰：优先移除 added_at 最早加入的；老数据没有时间戳时按原顺序从前淘汰。
+function _trimFavUps(list) {
+  if (!Array.isArray(list) || list.length <= FAV_UPS_LIMIT) return list;
+  var dropCount = list.length - FAV_UPS_LIMIT;
+  var dropIdx = list.map(function (u, idx) {
+    return { idx: idx, ts: Number(u.added_at) || 0 };
+  }).sort(function (a, b) {
+    return (a.ts - b.ts) || (a.idx - b.idx);
+  }).slice(0, dropCount).map(function (x) { return x.idx; });
+  var drop = {};
+  dropIdx.forEach(function (idx) { drop[idx] = true; });
+  return list.filter(function (_, idx) { return !drop[idx]; });
+}
+
 function normalizeFavUps(arr) {
   var seen = {};
   var out = [];
@@ -513,11 +528,11 @@ function normalizeFavUps(arr) {
     out.push({
       sec_uid: sec,
       nickname: String(u.nickname || u.name || '抖音作者'),
-      avatar: avatar
+      avatar: avatar,
+      added_at: Number(u.added_at) || 0
     });
   });
-  if (out.length > FAV_UPS_LIMIT) out = out.slice(out.length - FAV_UPS_LIMIT);
-  return out;
+  return _trimFavUps(out);
 }
 
 function persistFavUps() {
@@ -637,9 +652,10 @@ function isFavUp(sec_uid) {
 
 function addFavUpEntry(sec, nickname, avatar, existed) {
   favUps = favUps.filter(function (u) { return String(u.sec_uid) !== sec; });
-  var entry = { sec_uid: sec, nickname: nickname || '抖音作者', avatar: avatar || '' };
+  var entry = { sec_uid: sec, nickname: nickname || '抖音作者', avatar: avatar || '', added_at: Date.now() };
   if (existed) favUps.unshift(entry); else favUps.push(entry);
-  if (favUps.length > FAV_UPS_LIMIT) favUps = favUps.slice(favUps.length - FAV_UPS_LIMIT);
+  // 按 added_at 淘汰最早加入的，避免截断数组头部时误删刚置顶的作者
+  favUps = _trimFavUps(favUps);
   persistFavUps();
   renderFavUps();
   return entry;
@@ -838,7 +854,9 @@ async function loadUserPage(page, trigger) {
     userLoading = false;
     _setPagerLoading(false);
     _setPagerControlsDisabled(content, false);
-    if (content && !content.childElementCount) {
+    // 首次加载时 #content 里只有 .loading（没有真实旧列表），必须替换成错误+重试；
+    // 只有确实存在旧卡片时才保留旧列表并 toast。
+    if (content && !content.querySelector('.dyn-grid, .video-grid, .self-grid')) {
       content.innerHTML = '<div class="empty"><div class="icon"><svg class="i i-warn"><use href="#ic-error"/></svg></div>' +
         '<div>' + escapeHtml(e.message || '加载作品失败') + '</div>' +
         '<button class="btn-pages" style="margin-top:12px" onclick="loadUserPage(' + page + ')">重试第 ' + page + ' 页</button></div>';
