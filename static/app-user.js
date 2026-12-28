@@ -748,6 +748,25 @@ function scrollToPagerTop() {
 }
 
 // 与 BLBLD 的 loadVideoPage 一致的翻页加载：上一页/页码/下一页/共 N 页
+function _setPagerLoading(on, page) {
+  var el = document.getElementById('pagerLoading');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'pagerLoading';
+    el.className = 'pager-loading-pill';
+    document.body.appendChild(el);
+  }
+  el.textContent = on ? ('正在加载第 ' + page + ' 页…') : '';
+  el.classList.toggle('show', !!on);
+}
+
+function _setPagerControlsDisabled(root, disabled) {
+  if (!root) return;
+  root.querySelectorAll('.pagination .page-btn, .pagination .page-input').forEach(function (el) {
+    el.disabled = !!disabled;
+  });
+}
+
 async function loadUserPage(page, trigger) {
   if (!currentUser || !currentUser.sec_uid) return false;
   page = Math.max(1, parseInt(page, 10) || 1);
@@ -759,6 +778,7 @@ async function loadUserPage(page, trigger) {
 
   // 命中前端页缓存：直接渲染，不重复请求
   if (userPageCache[page]) {
+    _setPagerLoading(false);
     // 作废仍在途的旧页请求，避免迟到响应把缓存页覆盖回旧页
     userLoadSeq++;
     userPage = page;
@@ -774,9 +794,8 @@ async function loadUserPage(page, trigger) {
   }
 
   userLoading = true;
-  if (content) {
-    content.innerHTML = '<div class="loading"><div class="spinner"></div>正在加载第 ' + page + ' 页...</div>';
-  }
+  _setPagerControlsDisabled(content, true);
+  _setPagerLoading(true, page);
   try {
     var url = '/api/user/posts?sec_uid=' + encodeURIComponent(secAtReq) +
       '&page=' + encodeURIComponent(page) + '&count=' + encodeURIComponent(userPerPage);
@@ -806,18 +825,22 @@ async function loadUserPage(page, trigger) {
     updateTabCounts();
     renderUserCard(currentUser);
     renderCurrentItems();
+    _setPagerLoading(false);
     if (scrollTop) scrollToPagerTop();
     if (page === 1 && !parsedItems.length) showToast('该作者暂无作品', 'warn');
     return true;
   } catch (e) {
     if (reqId !== userLoadSeq) return false;
     userLoading = false;
-    if (content) {
+    _setPagerLoading(false);
+    _setPagerControlsDisabled(content, false);
+    if (content && !content.childElementCount) {
       content.innerHTML = '<div class="empty"><div class="icon"><svg class="i i-warn"><use href="#ic-error"/></svg></div>' +
         '<div>' + escapeHtml(e.message || '加载作品失败') + '</div>' +
         '<button class="btn-pages" style="margin-top:12px" onclick="loadUserPage(' + page + ')">重试第 ' + page + ' 页</button></div>';
+    } else {
+      showToast(e.message || '加载作品失败', 'err');
     }
-    showToast(e.message || '加载作品失败', 'err');
     return false;
   }
 }
