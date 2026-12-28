@@ -2,7 +2,6 @@
 
 var autoStatusData = null;
 var autoUiUsers = [];
-var autoUiLoaded = false;
 var autoPollTimer = null;
 var autoPollGen = 0;
 var autoFormFilled = false;
@@ -54,24 +53,23 @@ function stopAutoPoll() {
 }
 
 function scheduleAutoPoll(gen) {
-  if (gen !== autoPollGen || !isAutoModalOpen()) return;
+  if (_dydAuthLost || gen !== autoPollGen || !isAutoModalOpen()) return;
   if (document.hidden) { autoPollTimer = null; return; }
   refreshAutoStatus(!autoFormFilled).finally(function () {
-    if (gen !== autoPollGen || !isAutoModalOpen()) return;
+    if (_dydAuthLost || gen !== autoPollGen || !isAutoModalOpen()) return;
     autoPollTimer = setTimeout(function () { scheduleAutoPoll(gen); }, AUTO_POLL_MS);
   });
 }
 
 // 轮询刷新：只在 autoFormFilled=false 时回填输入框，避免覆盖用户正在编辑的值
 async function refreshAutoStatus(fillForm) {
-  if (autoRefreshBusy) return null;
+  if (_dydAuthLost || autoRefreshBusy) return null;
   autoRefreshBusy = true;
   try {
     var d = await api('/api/auto/status');
     if (!d || d.ok === false) throw new Error((d && d.error) || '读取状态失败');
     autoStatusData = d;
     autoUiUsers = Array.isArray(d.users) ? d.users.slice() : [];
-    autoUiLoaded = true;
     var cfg = d.config || {};
     if (fillForm && !autoFormFilled) {
       fillAutoForm(cfg);
@@ -182,6 +180,12 @@ function renderAutoStatusBox(d) {
   var users = Array.isArray(d.users) ? d.users : autoUiUsers;
   var paused = !!d.paused;
   var enabledCount = users.filter(function (u) { return u && u.enabled !== false; }).length;
+  var coolingCount = 0, blockedTotal = 0;
+  users.forEach(function (u) {
+    if (!u) return;
+    if (Number(u.cooldown_remaining_minutes) > 0) coolingCount++;
+    blockedTotal += Number(u.blocked_count) || 0;
+  });
   var pill = function (text, cls) {
     return '<span class="status-pill' + (cls ? ' ' + cls : '') + '"><i class="dot"></i>' + escapeHtml(text) + '</span>';
   };
@@ -193,6 +197,8 @@ function renderAutoStatusBox(d) {
   if (cfg.auto_enabled && !paused) {
     html.push(pill('下次检查：' + (d.next_check_at ? fmtDateTime(d.next_check_at) : '待定'), 'idle'));
   }
+  if (coolingCount) html.push(pill('冷却中 ' + coolingCount + ' 个作者', 'err'));
+  if (blockedTotal) html.push(pill('永久失败 ' + blockedTotal + ' 个', 'err'));
   if (d.checking && !paused) html.push(pill('正在检查…', 'running'));
   box.innerHTML = html.join('');
   var rp = document.getElementById('autoRunPill');
@@ -235,9 +241,26 @@ function renderAutoUsers() {
     var name = String(u.nickname || '抖音作者');
     var enabled = u.enabled !== false;
     var init = escapeHtml(name.slice(0, 1) || '抖');
-    var avatar = u.avatar
+    var blockedCount = Number(u.blocked_count) || 0;
+    var failCount = Number(u.fail_count) || 0;
+    var cooldownMin = Math.ceil(Number(u.cooldown_remaining_minutes) || 0);
+    var lastErr = String(u.last_error || '');
+    var health = [];
+    if (blockedCount > 0) health.push('永久失败 ' + blockedCount + ' 个');
+    if (cooldownMin > 0) health.push('冷却 ' + cooldownMin + ' 分钟');
+    else if (failCount > 0) health.push('失败 ' + failCount + ' 次');
+    if (lastErr) health.push(lastErr);
+    var healthTitle = health.join('；');
+    var avatarHtml = u.avatar
       ? '<img class="au-avatar" src="' + escapeAttr(avatarImageUrl(u.avatar, 160)) + '" alt="" onerror="thumbError(this,\'avatar\')"><span class="au-avatar" style="display:none;align-items:center;justify-content:center;background:#fe2c55;color:#fff;font-size:11px;">' + init + '</span>'
       : '<span class="au-avatar" style="display:flex;align-items:center;justify-content:center;background:#fe2c55;color:#fff;font-size:11px;">' + init + '</span>';
+    var issue = '';
+    if (blockedCount > 0) {
+      issue = '<button type="button" class="au-issue-badge danger" data-sec="' + escapeAttr(sec) + '" onclick="event.stopPropagation(); unblockAutoUser(this.dataset.sec)" title="' + escapeAttr(healthTitle + '；点击清除永久失败记录') + '" aria-label="清除永久失败记录">' + (blockedCount > 9 ? '9+' : blockedCount) + '</button>';
+    } else if (cooldownMin > 0 || failCount > 0 || lastErr) {
+      issue = '<span class="au-issue-badge" title="' + escapeAttr(healthTitle) + '" aria-hidden="true"></span>';
+    }
+    var avatar = '<span class="au-avatar-wrap">' + avatarHtml + issue + '</span>';
     var liveOn = !!u.live_record;
     var liveSess = (typeof liveSessionsBySec !== 'undefined' && liveSessionsBySec)
       ? liveSessionsBySec[sec] : null;
@@ -249,7 +272,7 @@ function renderAutoUsers() {
       : (liveOn ? '已开启自动录播，点击关闭' : '开启后该作者开播会自动录制');
     var liveBtn = '<button class="au-live' + ((liveOn || liveRec) ? ' on' : '') + (liveRecDot ? ' rec' : '') + '" data-sec="' + escapeAttr(sec) + '" onclick="event.stopPropagation(); toggleLiveRecord(this.dataset.sec)" title="' +
       escapeAttr(liveTip) + '"><span class="au-live-dot" aria-hidden="true"></span>' + liveLabel + '</button>';
-    var titleText = name + ' UID:' + sec;
+    var titleText = name + ' UID:' + sec + (healthTitle ? ' · ' + healthTitle : '');
     return '<div class="auto-up-item' + (enabled ? ' checked' : '') + '" data-sec="' + escapeAttr(sec) + '" onclick="toggleAutoUp(this.dataset.sec)" title="' + escapeAttr(titleText) + '">' +
       avatar + liveBtn +
       '<button type="button" class="au-remove" data-sec="' + escapeAttr(sec) + '" onclick="event.stopPropagation(); removeAutoUp(this.dataset.sec)" title="移出列表" aria-label="移除 ' + escapeAttr(name) + '"><svg class="i"><use href="#ic-x"/></svg></button>' +
@@ -291,7 +314,6 @@ async function toggleLiveRecord(secUid) {
       u.live_record = target;
       autoUiUsers = autoUiUsers.slice();
     }
-    autoUiLoaded = true;
     if (autoStatusData) autoStatusData.users = autoUiUsers;
     renderAutoUsers();
     showToast(target ? '已开启自动录播' : '已关闭自动录播');
@@ -447,7 +469,6 @@ async function toggleAutoUser(secUid, enabled) {
         return String(u.sec_uid) === secUid ? Object.assign({}, u, { enabled: !!enabled }) : u;
       });
     }
-    autoUiLoaded = true;
     if (autoStatusData) autoStatusData.users = autoUiUsers;
     renderAutoUsers();
     renderAutoStatusBox(autoStatusData || { config: {}, users: autoUiUsers });
@@ -483,7 +504,6 @@ async function removeAutoUser(secUid) {
     } else {
       autoUiUsers = autoUiUsers.filter(function (u) { return String(u.sec_uid) !== secUid; });
     }
-    autoUiLoaded = true;
     if (autoStatusData) autoStatusData.users = autoUiUsers;
     renderAutoUsers();
     renderAutoStatusBox(autoStatusData || { config: {}, users: autoUiUsers });
@@ -582,7 +602,6 @@ async function loadAutoStatusForUi(silent) {
     var d = await api('/api/auto/status');
     if (!d || d.ok === false) throw new Error((d && d.error) || '读取失败');
     autoUiUsers = Array.isArray(d.users) ? d.users.slice() : [];
-    autoUiLoaded = true;
     updateAutoFloat(d);
     if (isAutoModalOpen()) {
       autoStatusData = d;
@@ -617,9 +636,14 @@ function updateAutoFloat(d) {
 
 var autoGlobalTimer = null;
 
+function stopAutoStatusPolling() {
+  if (autoGlobalTimer) { clearTimeout(autoGlobalTimer); autoGlobalTimer = null; }
+}
+
 function startAutoStatusPolling() {
-  if (autoGlobalTimer) return;
+  if (autoGlobalTimer || _dydAuthLost) return;
   var tick = function () {
+    if (_dydAuthLost) return;
     var p;
     if (document.hidden || isAutoModalOpen()) {
       p = Promise.resolve();
@@ -627,6 +651,7 @@ function startAutoStatusPolling() {
       p = loadAutoStatusForUi(true);
     }
     Promise.resolve(p).finally(function () {
+      if (_dydAuthLost) return;
       autoGlobalTimer = setTimeout(tick, 30000);
     });
   };
@@ -696,7 +721,6 @@ async function toggleMonitorCurrent() {
       else autoUiUsers = users.concat([{ sec_uid: sec, nickname: info.nickname || '', avatar: info.avatar || '', enabled: true }]);
       showToast('已加入自动监控');
     }
-    autoUiLoaded = true;
     if (autoStatusData) autoStatusData.users = autoUiUsers;
     if (isAutoModalOpen() && autoStatusData) {
       renderAutoUsers();

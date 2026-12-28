@@ -489,8 +489,12 @@ async function verifyCookie(opts) {
 function startCookieWatch() {
   if (_cookieWatchTimer) return;
   _cookieWatchTimer = setInterval(function () {
-    if (!document.hidden) verifyCookie({ silent: true });
+    if (!document.hidden && !_dydAuthLost) verifyCookie({ silent: true });
   }, 5 * 60 * 1000);
+}
+
+function stopCookieWatch() {
+  if (_cookieWatchTimer) { clearInterval(_cookieWatchTimer); _cookieWatchTimer = null; }
 }
 
 // ==================== 常用作者（localStorage）====================

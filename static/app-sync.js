@@ -40,16 +40,16 @@ function closeSyncModal() {
 function scheduleSyncLog(gen) {
   if (gen === undefined) gen = ++syncLogGeneration;
   else if (gen !== syncLogGeneration) return;
-  if (!isSyncModalOpen()) return;
+  if (_dydAuthLost || !isSyncModalOpen()) return;
   syncPollOnce().finally(function () {
-    if (gen !== syncLogGeneration) return;
+    if (_dydAuthLost || gen !== syncLogGeneration) return;
     if (!isSyncModalOpen()) return;
     syncLogTimer = setTimeout(function () { scheduleSyncLog(gen); }, SYNC_FAST_MS);
   });
 }
 
 async function syncPollOnce() {
-  if (document.hidden) return;
+  if (_dydAuthLost || document.hidden) return;
   try {
     await pollSyncLog();
     if (Date.now() - syncLastStatusAt >= SYNC_STATUS_EVERY_MS) {

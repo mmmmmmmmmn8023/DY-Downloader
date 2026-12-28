@@ -165,6 +165,18 @@ function clearToken() {
   try { document.cookie = TOKEN_KEY + '=; path=/; max-age=0; SameSite=Strict'; } catch (e) {}
 }
 
+// 401 后停止所有后台轮询，避免登录门还开着时每几秒继续撞未授权接口。
+// 登录成功后由 startAfterLogin 重置为 false 并重新启动。
+var _dydAuthLost = false;
+function stopBackgroundPolls() {
+  try { if (typeof stopPolling === 'function') stopPolling(); } catch (e) {}
+  try { if (typeof stopAutoPoll === 'function') stopAutoPoll(); } catch (e) {}
+  try { if (typeof stopAutoStatusPolling === 'function') stopAutoStatusPolling(); } catch (e) {}
+  try { if (typeof stopLivePoll === 'function') stopLivePoll(); } catch (e) {}
+  try { if (typeof stopSyncLogPolling === 'function') stopSyncLogPolling(); } catch (e) {}
+  try { if (typeof stopCookieWatch === 'function') stopCookieWatch(); } catch (e) {}
+}
+
 // ==================== fetch 包装：自动带 token、401 弹登录门 ====================
 var _nativeFetch = window.fetch.bind(window);
 window.fetch = async function (url, options) {
@@ -185,6 +197,8 @@ window.fetch = async function (url, options) {
   if (resp.status === 401 && path.indexOf('/api/login') === -1 && path.indexOf('/api/me') === -1) {
     if (path.indexOf('/api/change_password') === -1) {
       clearToken();
+      _dydAuthLost = true;
+      try { stopBackgroundPolls(); } catch (e) {}
       try { showLogin(); } catch (e) {}
       return new Response(JSON.stringify({ error: '登录已失效，请重新登录' }), {
         status: 401, headers: { 'Content-Type': 'application/json' }

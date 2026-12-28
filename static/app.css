@@ -1865,9 +1865,20 @@
     @media (hover: hover) and (pointer: fine){
       .auto-up-item:hover{ border-color: #fe2c55; }
     }
+    .auto-up-item .au-avatar-wrap{ position: relative; display: inline-flex; flex-shrink: 0; }
     .auto-up-item .au-avatar{
       width: 24px; height: 24px; border-radius: 50%;
       border: 1px solid #30363d; flex-shrink: 0; object-fit: cover;
+    }
+    .auto-up-item .au-issue-badge{
+      position: absolute; top: -3px; right: -3px; min-width: 14px; height: 14px; padding: 0 3px;
+      display: inline-flex; align-items: center; justify-content: center;
+      border-radius: 999px; border: 1px solid #d29922; background: #2d210c; color: #d29922;
+      font-size: 9px; line-height: 1; box-sizing: border-box; cursor: default;
+    }
+    .auto-up-item .au-issue-badge.danger{
+      border-color: #f85149; background: #3a1414; color: #f85149; cursor: pointer;
+      font-family: inherit; font-weight: 600;
     }
     .auto-up-item .au-remove{
       display: inline-flex; align-items: center; justify-content: center;

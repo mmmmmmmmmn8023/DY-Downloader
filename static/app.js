@@ -83,7 +83,8 @@ async function submitLogin() {
 
 async function logout() {
   try { await api('/api/logout', { method: 'POST', body: '{}' }); } catch (e) {}
-  if (typeof stopPolling === 'function') stopPolling();
+  _dydAuthLost = true;
+  try { stopBackgroundPolls(); } catch (e) {}
   clearToken();
   authUser = '';
   showLogin();

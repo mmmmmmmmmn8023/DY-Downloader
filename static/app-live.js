@@ -55,9 +55,9 @@ function hasActiveLiveSessions() {
 }
 
 function livePollTick(gen) {
-  if (gen !== livePollGen) return;
+  if (_dydAuthLost || gen !== livePollGen) return;
   var next = function () {
-    if (gen !== livePollGen) return;
+    if (_dydAuthLost || gen !== livePollGen) return;
     var active = hasActiveLiveSessions();
     var delay = document.hidden ? LIVE_POLL_IDLE_MS
       : ((isLiveModalOpen() || active) ? LIVE_POLL_FAST_MS : LIVE_POLL_IDLE_MS);
@@ -74,7 +74,7 @@ function livePollTick(gen) {
 }
 
 function startLivePoll() {
-  if (livePollTimer) return;
+  if (livePollTimer || _dydAuthLost) return;
   if (!window._dydLiveVisBound) {
     window._dydLiveVisBound = true;
     document.addEventListener('visibilitychange', function () {
@@ -86,9 +86,15 @@ function startLivePoll() {
 }
 
 function kickLivePoll() {
+  if (_dydAuthLost) return;
   livePollGen++;
   if (livePollTimer) { clearTimeout(livePollTimer); livePollTimer = null; }
   livePollTick(livePollGen);
+}
+
+function stopLivePoll() {
+  livePollGen++;
+  if (livePollTimer) { clearTimeout(livePollTimer); livePollTimer = null; }
 }
 
 async function pollLiveLog() {

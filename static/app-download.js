@@ -113,11 +113,44 @@ function renderDownloadPanel() {
     if (ra !== rb) return ra - rb;
     return (Number(b.created_at) || 0) - (Number(a.created_at) || 0);
   });
-  list.innerHTML = tasks.map(_dlItemHtml).join('');
+  // 按 task_id 复用已有节点：轮询只替换真正变化的卡片，避免每次整表重建
+  // 导致重试按钮焦点、错误文本选择丢失。
+  var existing = {};
+  Array.prototype.slice.call(list.children).forEach(function (node) {
+    var tid = node.dataset && node.dataset.taskId;
+    if (tid) existing[tid] = node;
+    else list.removeChild(node);
+  });
+  var keep = {};
+  tasks.forEach(function (t, idx) {
+    var tid = String(t.task_id);
+    keep[tid] = true;
+    var node = existing[tid];
+    var html = _dlItemHtml(t);
+    if (!node || node._dlHtml !== html) {
+      var tmp = document.createElement('div');
+      tmp.innerHTML = html;
+      var fresh = tmp.firstElementChild;
+      if (node && node.parentNode === list) {
+        list.replaceChild(fresh, node);
+      } else {
+        list.insertBefore(fresh, list.children[idx] || null);
+      }
+      fresh._dlHtml = html;
+      node = fresh;
+    }
+    if (list.children[idx] !== node) {
+      list.insertBefore(node, list.children[idx] || null);
+    }
+  });
+  Array.prototype.slice.call(list.children).forEach(function (node) {
+    var tid = node.dataset && node.dataset.taskId;
+    if (!tid || !keep[tid]) list.removeChild(node);
+  });
 }
 
 async function pollStatus() {
-  if (polling) return;
+  if (_dydAuthLost || polling) return;
   polling = true;
   try {
     var since = Object.keys(taskVersions).length ? encodeURIComponent(JSON.stringify(taskVersions)) : '';
@@ -189,7 +222,7 @@ function _hasActiveTasks() {
 
 function schedulePoll() {
   clearTimeout(pollTimer);
-  if (document.hidden) { pollTimer = null; return; }
+  if (_dydAuthLost || document.hidden) { pollTimer = null; return; }
   var delay = _hasActiveTasks() ? 1500 : 8000;
   pollTimer = setTimeout(async function () {
     await pollStatus();
@@ -198,7 +231,7 @@ function schedulePoll() {
 }
 
 function startPolling() {
-  if (pollTimer) return;
+  if (pollTimer || _dydAuthLost) return;
   if (!window._dydPollVisBound) {
     window._dydPollVisBound = true;
     document.addEventListener('visibilitychange', function () {

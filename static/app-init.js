@@ -139,6 +139,7 @@ document.addEventListener('click', function (e) {
 
 // ==================== 登录后初始化 ====================
 async function startAfterLogin() {
+  _dydAuthLost = false;
   hideLogin();
   try {
     var me = await api('/api/me');
