@@ -234,15 +234,11 @@ function renderCurrentItems() {
 function renderUserPagination(current, total, inputId) {
   inputId = inputId || 'userPageInput';
   var hasMore = !!(typeof userHasMore !== 'undefined' && userHasMore);
-  var tail = hasMore ? '' : '（已全部加载）';
-  var perPageText = hasMore ? (' · 每页 ' + userPerPage + ' 条') : '';
-  var estPages = hasMore ? current : total;
   var infoClass = hasMore ? 'page-info' : 'page-info all-loaded';
   var html = '<div class="pagination compact">';
   html += '<button class="page-btn" onclick="loadUserPage(1)" ' + (current <= 1 ? 'disabled' : '') + '>« 首页</button>';
   html += '<button class="page-btn" onclick="loadUserPage(' + (current - 1) + ')" ' + (current <= 1 ? 'disabled' : '') + '>‹ 上一页</button>';
-  html += '<span class="' + infoClass + '">第 ' + current + ' 页' + perPageText +
-    ' · 已缓冲 ' + estPages + '页' + tail + '</span>';
+  html += '<span class="' + infoClass + '">第 ' + current + ' 页</span>';
   html += '<input type="number" class="page-input" id="' + inputId + '" min="1" max="' + total + '" placeholder="页" onkeydown="if(event.key===\'Enter\')jumpUserPage(\'' + inputId + '\')" />';
   html += '<button class="page-btn" onclick="jumpUserPage(\'' + inputId + '\')">跳转</button>';
   html += '<button class="page-btn" onclick="loadUserPage(' + (current + 1) + ')" ' + (current >= total ? 'disabled' : '') + '>下一页 ›</button>';
