@@ -725,18 +725,20 @@ function renderUserCard(user) {
 }
 
 // ==================== 用户主页模式 ====================
-// 翻页后回到列表内容顶部；用 scroll-margin-top + scrollIntoView，避免手算页面坐标。
-function scrollToContentTop() {
+// 翻页后回到标签栏（全部作品所在行）；标签栏隐藏时回内容区顶部。
+function scrollToPagerTop() {
   try {
     var content = document.getElementById('content');
-    if (!content) {
+    var tabs = document.getElementById('tabs');
+    var target = (tabs && !tabs.classList.contains('hidden')) ? tabs : content;
+    if (!target) {
       window.scrollTo(0, 0);
       return;
     }
     var nav = document.querySelector('.navbar');
     var navH = nav ? nav.getBoundingClientRect().height : 0;
-    content.style.scrollMarginTop = (navH + 8) + 'px';
-    content.scrollIntoView({ block: 'start', behavior: 'auto' });
+    target.style.scrollMarginTop = (navH + 8) + 'px';
+    target.scrollIntoView({ block: 'start', behavior: 'auto' });
   } catch (e) {}
 }
 
@@ -762,7 +764,7 @@ async function loadUserPage(page, trigger) {
     updateTabCounts();
     renderUserCard(currentUser);
     renderCurrentItems();
-    if (scrollTop) scrollToContentTop();
+    if (scrollTop) scrollToPagerTop();
     return true;
   }
 
@@ -799,7 +801,7 @@ async function loadUserPage(page, trigger) {
     updateTabCounts();
     renderUserCard(currentUser);
     renderCurrentItems();
-    if (scrollTop) scrollToContentTop();
+    if (scrollTop) scrollToPagerTop();
     if (page === 1 && !parsedItems.length) showToast('该作者暂无作品', 'warn');
     return true;
   } catch (e) {
