@@ -2226,8 +2226,6 @@ def main():
                        download_root_getter=lambda: get_download_base(db.get_config()),
                        account_name_getter=lambda: dy_account.get_account_name(db.get_config()),
                        config_getter=db.get_config)
-    AUTO.live_poll_fn = lambda users, cfg=None: LIVE.poll_live_states(
-        users, profile_fn=_live_profile_force, cfg=db.get_config())
     SYNC = CloudSync(BASE_DIR, lambda: [get_download_base(db.get_config())], db,
                      backup_builder=build_backup,
                      account_name_getter=lambda: dy_account.get_account_name(db.get_config()))

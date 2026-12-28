@@ -345,6 +345,7 @@ class LiveManager:
         self._resolver = resolver or resolve_live_stream
         self._config_getter = config_getter
         self._lock = threading.RLock()
+        self._poll_lock = threading.Lock()  # 自动检测互斥：90s 定时器/手动触发不重复 poll
         self._sessions = []
         self._pending_rooms = set()  # 正在解析、尚未产生会话的直播间（占并发名额）
         self._logs = collections.deque(maxlen=100)
@@ -775,6 +776,22 @@ class LiveManager:
             error = ""
 
         stopped_at = int(time.time())
+        # 自动会话结束/失败后按 live_reconnect_delay 退避，不要立刻重录；
+        # 用户主动停止则标记 halted，直到主播下播/状态重置后才允许再次自动开录。
+        _auto_uid = str(sess.get("_auto_uid") or "").strip()
+        if _auto_uid:
+            with self._lock:
+                st = self._auto_state.setdefault(
+                    _auto_uid, {"attempts": 0, "next_retry": 0.0, "halted": False})
+                if stop_requested:
+                    st["halted"] = True
+                    st["next_retry"] = 0.0
+                elif status in ("done", "error"):
+                    try:
+                        _delay = max(5, int(self._live_cfg().get("live_reconnect_delay") or 30))
+                    except Exception:
+                        _delay = 30
+                    st["next_retry"] = time.time() + _delay
         with self._lock:
             sess["status"] = status
             sess["stopped_at"] = stopped_at
@@ -860,6 +877,14 @@ class LiveManager:
 
     def poll_live_states(self, users, profile_fn=None, cfg=None, now=None):
         """检查监控用户的直播状态；开播自动录、下播自动停。返回本轮新开录数量。"""
+        if not self._poll_lock.acquire(blocking=False):
+            return 0
+        try:
+            return self._poll_live_states_locked(users, profile_fn=profile_fn, cfg=cfg, now=now)
+        finally:
+            self._poll_lock.release()
+
+    def _poll_live_states_locked(self, users, profile_fn=None, cfg=None, now=None):
         live_cfg = self._live_cfg(cfg)
         if not live_cfg.get("live_record_enabled"):
             return 0
@@ -926,6 +951,8 @@ class LiveManager:
                 continue
             st = self._auto_state.setdefault(
                 sec, {"attempts": 0, "next_retry": 0.0, "halted": False})
+            if st.get("halted"):
+                continue
             if st["attempts"] > max_retry:
                 if not st.get("halted"):
                     st["halted"] = True

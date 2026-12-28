@@ -849,7 +849,18 @@ class DownloadManager:
                     except OSError:
                         pass
                 raise DownloadCancelled()
-            db.history_add(item, files)
+            _hist_err = None
+            for _h_attempt in range(3):
+                try:
+                    db.history_add(item, files)
+                    _hist_err = None
+                    break
+                except Exception as _he:
+                    _hist_err = _he
+                    if _h_attempt < 2:
+                        time.sleep(0.4 * (_h_attempt + 1))
+            if _hist_err is not None:
+                raise RuntimeError("文件已保存，但写入下载历史失败：%s" % str(_hist_err)[:160])
             n = len(files)
             if item.get("kind") == "image":
                 msg = "下载完成（图文 %d 张）" % len(item.get("images") or [])
