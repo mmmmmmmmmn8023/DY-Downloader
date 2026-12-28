@@ -3149,6 +3149,6 @@ body.cookie-gated{ overflow: hidden; }
     button:not(:disabled):not(.img-preview-nav):active,
     a.btn-direct:active,
     a.btn-text:active {
-      transform: translateY(1px) scale(.97);
+      transform: scale(.96);
       filter: brightness(.92);
     }
