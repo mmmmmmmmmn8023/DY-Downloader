@@ -603,7 +603,7 @@ def _validate_backup_config_item(key, value):
         if not isinstance(value, str):
             return False, None
         ck = value.strip()
-        if len(ck) > 20000 or "\r" in ck or "\n" in ck or "\x00" in ck:
+        if len(ck) > dy_webclient.MAX_COOKIE_LEN or "\r" in ck or "\n" in ck or "\x00" in ck:
             return False, None
         return True, ck
     if key == "live_record_enabled":
@@ -1260,6 +1260,14 @@ def api_backup_import(h, data):
                 AUTO.clear_fail_states()
             except Exception:
                 pass
+        if AUTO is not None:
+            try:
+                if after.get("douyin_cookie") and hasattr(AUTO, "resume_paused"):
+                    AUTO.resume_paused()
+                elif not after.get("douyin_cookie") and hasattr(AUTO, "pause_for_login"):
+                    AUTO.pause_for_login("no_login")
+            except Exception:
+                pass
     if before.get("login_password") != after.get("login_password"):
         auth.rotate_token_secret()
     if cred_changed:
@@ -1276,10 +1284,11 @@ def api_cookie_get(h, params):
 
 
 def api_cookie_save(h, data):
+    previous = str(db.get_raw_config().get("douyin_cookie") or "").strip()
     ck = data.get("cookie")
     ck = "" if ck is None else str(ck).strip()
-    if len(ck) > 20000:
-        h._error("Cookie 过长（上限 20000 字符）", 400, "cookie")
+    if len(ck) > dy_webclient.MAX_COOKIE_LEN:
+        h._error("Cookie 过长（上限 %d 字符）" % dy_webclient.MAX_COOKIE_LEN, 400, "cookie")
         return
     if "\r" in ck or "\n" in ck or "\x00" in ck:
         h._error("Cookie 不能包含换行符或空字符", 400, "cookie")
@@ -1292,6 +1301,14 @@ def api_cookie_save(h, data):
             AUTO.clear_fail_states()
         except Exception:
             pass
+    if ck != previous and AUTO is not None:
+        try:
+            if ck and hasattr(AUTO, "resume_paused"):
+                AUTO.resume_paused()
+            elif not ck and hasattr(AUTO, "pause_for_login"):
+                AUTO.pause_for_login("no_login")
+        except Exception:
+            _logger.exception("根据 Cookie 更新调整自动监控状态失败")
     _logger.info("抖音 Cookie 已%s", "更新" if ck else "清除")
     h._json({"ok": True, "has_cookie": bool(ck), "length": len(ck)})
 
@@ -1715,6 +1732,14 @@ def api_sync_restore_backup(h, data):
             if AUTO is not None and hasattr(AUTO, "clear_fail_states"):
                 try:
                     AUTO.clear_fail_states()
+                except Exception:
+                    pass
+            if AUTO is not None:
+                try:
+                    if after.get("douyin_cookie") and hasattr(AUTO, "resume_paused"):
+                        AUTO.resume_paused()
+                    elif not after.get("douyin_cookie") and hasattr(AUTO, "pause_for_login"):
+                        AUTO.pause_for_login("no_login")
                 except Exception:
                     pass
         if before.get("login_password") != after.get("login_password"):

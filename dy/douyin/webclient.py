@@ -150,6 +150,7 @@ def _read_self_cache(cookie, allow_stale=False):
 
 def _fetch_self_profile_direct(ck):
     """纯 HTTP 读当前账号资料（该接口不要求 Argus 签名，通常 0.3~1 秒）。"""
+    proxy, verify = _http_config()
     headers = {
         "User-Agent": _PROFILE_UA,
         "Cookie": ck,
@@ -160,10 +161,15 @@ def _fetch_self_profile_direct(ck):
     last_err = "请求异常"
     for attempt in range(2):
         try:
-            r = cffi_requests.get(
-                _SELF_PROFILE_URL, headers=headers,
-                impersonate="edge", timeout=15,
-            )
+            kwargs = {
+                "headers": headers,
+                "impersonate": "edge",
+                "timeout": 15,
+                "verify": verify,
+            }
+            if proxy:
+                kwargs["proxies"] = {"http": proxy, "https": proxy}
+            r = cffi_requests.get(_SELF_PROFILE_URL, **kwargs)
         except Exception as e:
             last_err = "请求异常：%s" % _short_error(e, 120)
             if attempt == 0:
