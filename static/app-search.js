@@ -128,7 +128,6 @@ function itemCard(it) {
     ? '<span class="coop-tag" title="' + escapeAttr('主作者：' + (it.author || '未知作者') + '\n共创作者：' + (coNames.join('、') || '-')) + '">共创</span>'
     : '';
   var timeStr = it.publish_time ? fmtDateTime(it.publish_time) : '';
-  var shortTimeStr = it.publish_time ? fmtDate(it.publish_time) : '';
   var direct = it.share_url
     ? '<a class="btn-direct" href="' + escapeAttr(it.share_url) + '" target="_blank" rel="noopener">直达</a>'
     : '';
@@ -141,6 +140,7 @@ function itemCard(it) {
       '下载</button>';
   var titleHtml = '<div class="dy-title-wrap"><div class="dy-title">' + escapeHtml(title) + '</div></div>';
   var hasImage = kind === 'image' ? images.length > 0 : !!coverSrc;
+  var typeBadge = '<span class="dy-type ' + typeCls + '">' + typeLabel + '</span>';
   var hasText = desc && desc !== '-' && desc !== title.trim();
   var showText = hasText && !hasImage;
   var textHtml = showText
@@ -156,6 +156,7 @@ function itemCard(it) {
       };
       coverHtml = '<div class="dy-cover-wrap">' +
         '<img class="dy-cover" src="' + escapeAttr(coverSrc) + '" alt="' + escapeAttr(title) + '" title="' + escapeAttr(title) + '" loading="lazy" onclick="openDydVideo(this.closest(\'.dynamic-card\').dataset.id)" onerror="thumbError(this,\'hide\')">' +
+        typeBadge +
         '<span class="dy-duration">' + escapeHtml(it.duration_sec ? fmtDuration(it.duration_sec) : '视频') + '</span>' +
         '</div>';
     }
@@ -166,16 +167,16 @@ function itemCard(it) {
       : '';
     coverHtml = '<div class="dy-cover-wrap">' +
       '<img class="dy-cover" src="' + escapeAttr(thumbUrl(images[0])) + '" alt="' + escapeAttr(title) + '" title="' + escapeAttr(title) + '" loading="lazy" onclick="openDydGallery(this.closest(\'.dynamic-card\').dataset.id, 0)" onerror="thumbError(this,\'hide\')">' +
-      imageCount +
+      typeBadge + imageCount +
       '</div>';
   }
   return '<div class="card dynamic-card kind-' + kind + (checked ? ' selected' : '') + '" data-id="' + escapeAttr(id) + '">' +
     '<div class="dy-header-wrap"><div class="dy-header">' +
       checkbox +
       (it.pinned ? '<span class="dy-pinned">置顶</span>' : '') +
-      '<span class="dy-type ' + typeCls + '">' + typeLabel + '</span>' +
+      (hasImage ? '' : typeBadge) +
       coopBadge +
-      '<span class="dy-time" title="' + escapeAttr(timeStr) + '"><span class="dy-time-full">' + escapeHtml(timeStr) + '</span><span class="dy-time-compact">' + escapeHtml(shortTimeStr) + '</span></span>' +
+      '<span class="dy-time">' + escapeHtml(timeStr) + '</span>' +
     '</div></div>' +
     titleHtml + textHtml + coverHtml +
     '<div class="dy-actions-wrap"><div class="dy-actions">' + direct + dlBtn + '</div></div>' +

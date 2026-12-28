@@ -1061,7 +1061,8 @@
     .dynamic-card.kind-image .dy-image-count{
       position: absolute;
       top: 6px;
-      right: 6px;
+      left: 6px;
+      right: auto;
       z-index: 1;
       padding: 2px 8px;
       border-radius: 999px;
@@ -1117,7 +1118,6 @@
     .dynamic-card .dy-header{
       display: flex; align-items: center;
       gap: 6px; min-width: 0;
-      flex-wrap: nowrap;
       /* margin-bottom 移除：间距由外层 .dy-header-wrap 统一控制 */
     }
     /* 类型徽章：容器规格与「下载记录」的 .history-type 保持一致
@@ -1146,11 +1146,6 @@
          不再挤压类型徽章或撑出卡片边界。 */
       flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
       margin-left: auto;
-    }
-    .dynamic-card .dy-time-compact{ display: none; }
-    @media (max-width: 400px){
-      .dynamic-card .dy-time-full{ display: none; }
-      .dynamic-card .dy-time-compact{ display: inline; }
     }
 
     /* 标题 / 正文（互斥显示） */
@@ -1220,6 +1215,13 @@
     /* 卡片整体在 :where(...) 里设了 -webkit-touch-callout:none / user-select:none
        （为防止点按钮时长按选字弹菜单），但缩略图/封面需要支持长按保存图片，
        这里对卡片内图片显式还原这些属性。 */
+    .dynamic-card .dy-cover-wrap .dy-type{
+      position: absolute;
+      top: 6px;
+      right: 6px;
+      z-index: 2;
+      pointer-events: none;
+    }
     .dynamic-card .dy-cover, .dynamic-card .dy-images img{
       -webkit-touch-callout: default;
       -webkit-user-select: auto;
@@ -3076,7 +3078,7 @@ body.cookie-gated{ overflow: hidden; }
   /* 手机端两列时把动态卡内容整体收小，避免标题/徽标/按钮挤在一起 */
   .dyn-grid .card.dynamic-card{ padding: 10px 9px; gap: 8px; border-radius: 8px; }
   .dyn-grid .dynamic-card .dy-header-wrap{ margin-bottom: 6px; }
-  .dyn-grid .dynamic-card .dy-header{ gap: 3px; }
+  .dyn-grid .dynamic-card .dy-header{ gap: 4px; flex-wrap: wrap; }
   .dyn-grid .dynamic-card .dy-type, .dyn-grid .dynamic-card .dy-pinned{ font-size: 10px; padding: 1px 5px; }
   .dyn-grid .dynamic-card .dy-time{ font-size: 9px; }
   .dyn-grid .dynamic-card .dy-title-wrap{ min-height: 32px; }
