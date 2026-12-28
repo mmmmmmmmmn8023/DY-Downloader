@@ -3145,7 +3145,7 @@ body.cookie-gated{ overflow: hidden; }
   border-color: #fe2c55; background: rgba(254, 44, 85, 0.08); color: #e6edf3;
 }
 
-    #content { scroll-margin-top: 64px; }
+    #content { scroll-margin-top: 64px; overflow-anchor: none; }
 
 
     @media (max-width: 680px){

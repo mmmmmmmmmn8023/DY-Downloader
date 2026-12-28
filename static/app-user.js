@@ -726,19 +726,24 @@ function renderUserCard(user) {
 
 // ==================== 用户主页模式 ====================
 // 翻页后回到标签栏（全部作品所在行）；标签栏隐藏时回内容区顶部。
+// 卡片封面/图片异步加载会改变高度，下一帧再确认一次落点，避免被浏览器滚动锚定带偏。
 function scrollToPagerTop() {
   try {
-    var content = document.getElementById('content');
-    var tabs = document.getElementById('tabs');
-    var target = (tabs && !tabs.classList.contains('hidden')) ? tabs : content;
-    if (!target) {
-      window.scrollTo(0, 0);
-      return;
-    }
-    var nav = document.querySelector('.navbar');
-    var navH = nav ? nav.getBoundingClientRect().height : 0;
-    target.style.scrollMarginTop = (navH + 8) + 'px';
-    target.scrollIntoView({ block: 'start', behavior: 'auto' });
+    var apply = function () {
+      var content = document.getElementById('content');
+      var tabs = document.getElementById('tabs');
+      var target = (tabs && !tabs.classList.contains('hidden')) ? tabs : content;
+      if (!target) {
+        window.scrollTo(0, 0);
+        return;
+      }
+      var nav = document.querySelector('.navbar');
+      var navH = nav ? nav.getBoundingClientRect().height : 0;
+      target.style.scrollMarginTop = (navH + 8) + 'px';
+      target.scrollIntoView({ block: 'start', behavior: 'auto' });
+    };
+    apply();
+    requestAnimationFrame(apply);
   } catch (e) {}
 }
 
