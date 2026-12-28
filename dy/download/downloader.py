@@ -620,6 +620,23 @@ class DownloadManager:
                     removed += 1
         return removed
 
+    def remove_finished(self, task_id):
+        """删除单条已结束任务；活跃任务拒绝删除。返回 (ok, error)。"""
+        with self._lock:
+            t = self._tasks.get(task_id)
+            if not t:
+                return False, "任务不存在"
+            if t.get("status") not in ("done", "error", "cancelled"):
+                return False, "只有已结束的任务可以删除"
+            self._tasks.pop(task_id, None)
+            self._cancel_events.pop(task_id, None)
+            self._done_callbacks.pop(task_id, None)
+        try:
+            db.queue_remove(task_id)
+        except Exception:
+            pass
+        return True, ""
+
     def _prune_finished(self, max_total=300, keep=150):
         """任务表超过上限时淘汰最旧的已结束任务，避免长期运行内存持续增长。"""
         with self._lock:

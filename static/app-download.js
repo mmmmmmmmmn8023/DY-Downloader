@@ -44,8 +44,8 @@ function _dlStatsHtml(tasks) {
     else if (t.status === 'cancelled') cancelled++;
     else if (t.status === 'downloading') run++;
   });
-  return '<span class="run">进行 ' + run + '</span>' +
-    (queued ? '<span class="que">排队 ' + queued + '</span>' : '') +
+  return (queued ? '<span class="que">排队 ' + queued + '</span>' : '') +
+    '<span class="run">进行 ' + run + '</span>' +
     '<span class="ok">成功 ' + ok + '</span>' +
     '<span class="err">失败 ' + err + '</span>' +
     (cancelled ? '<span class="cancelled">取消 ' + cancelled + '</span>' : '');
@@ -61,7 +61,10 @@ function _dlItemHtml(t) {
   var action = '';
   if (st === 'queued' || st === 'downloading') {
     action = '<button class="dl-btn cancel" title="取消" data-id="' + escapeAttr(t.task_id) + '" onclick="cancelTask(this.dataset.id)"><svg class="i"><use href="#ic-x"/></svg></button>';
-  } else if (st === 'error' || st === 'cancelled') {
+  } else if (st === 'error') {
+    action = '<button class="dl-btn retry" title="重试" data-id="' + escapeAttr(t.task_id) + '" onclick="retryTask(this)"><svg class="i"><use href="#ic-refresh"/></svg></button>' +
+      '<button class="dl-btn delete" title="删除失败任务" data-id="' + escapeAttr(t.task_id) + '" onclick="removeTask(this.dataset.id)"><svg class="i"><use href="#ic-eraser"/></svg></button>';
+  } else if (st === 'cancelled') {
     action = '<button class="dl-btn retry" title="重试" data-id="' + escapeAttr(t.task_id) + '" onclick="retryTask(this)"><svg class="i"><use href="#ic-refresh"/></svg></button>';
   }
   var errHtml = '';
@@ -234,6 +237,19 @@ async function retryTask(btn) {
       btn.dataset.retrying = '';
       btn.disabled = false;
     }
+  }
+}
+
+async function removeTask(taskId) {
+  if (!taskId) return;
+  try {
+    await api('/api/tasks/remove', { method: 'POST', body: JSON.stringify({ task_id: taskId }) });
+    delete downloadTasks[taskId];
+    delete taskVersions[taskId];
+    renderDownloadPanel();
+    kickStatusPoll();
+  } catch (e) {
+    showToast(e.message || '删除失败', 'err');
   }
 }
 

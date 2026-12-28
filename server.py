@@ -1166,6 +1166,21 @@ def api_tasks_clear(h, data):
     h._json({"ok": True, "removed": n})
 
 
+def api_tasks_remove(h, data):
+    tid = str(data.get("task_id") or "").strip()
+    if not tid:
+        h._error("缺少 task_id", 400)
+        return
+    if MANAGER is None:
+        h._json({"ok": False, "error": "下载管理器未初始化"})
+        return
+    ok, err = MANAGER.remove_finished(tid)
+    if not ok:
+        h._json({"ok": False, "error": err})
+        return
+    h._json({"ok": True, "task_id": tid})
+
+
 def api_history_list(h, params):
     page = (params.get("page") or ["1"])[0]
     size = (params.get("page_size") or ["20"])[0]
@@ -2107,6 +2122,7 @@ _ROUTES_POST.update({
     "/api/cancel": api_cancel,
     "/api/retry": api_retry,
     "/api/tasks/clear": api_tasks_clear,
+    "/api/tasks/remove": api_tasks_remove,
     "/api/config": api_config_save,
     "/api/history/remove": api_history_remove,
     "/api/history/clear": api_history_clear,
