@@ -232,16 +232,25 @@ function showToast(msg, type) {
     document.body.appendChild(el);
   }
   var t = (type === 'ok' || !type) ? '' : type;
+  var text = String(msg == null ? '' : msg);
   el.className = 'dl-toast' + (t ? ' ' + t : '');
-  el.textContent = String(msg == null ? '' : msg);
+  el.setAttribute('role', t === 'err' ? 'alert' : 'status');
+  el.setAttribute('aria-live', t === 'err' ? 'assertive' : 'polite');
+  el.setAttribute('aria-atomic', 'true');
+  el.setAttribute('aria-hidden', 'false');
+  el.textContent = text;
   el.classList.add('show');
   clearTimeout(el._timer);
-  var dur = Math.min(9000, Math.max(3500, String(msg).length * 90));
-  el._timer = setTimeout(function () { el.classList.remove('show'); }, dur);
+  var dur = Math.min(9000, Math.max(4000, text.length * 90));
+  el._timer = setTimeout(function () {
+    el.classList.remove('show');
+    el.setAttribute('aria-hidden', 'true');
+  }, dur);
 }
 
 // ==================== 通用确认/提示弹窗 ====================
 var _confirmResolver = null;
+var _confirmReturnFocus = null;
 
 function askConfirm(opts) {
   var o = opts || {};
@@ -252,6 +261,7 @@ function askConfirm(opts) {
     _confirmResolver = null;
     try { r0(false); } catch (e) {}
   }
+  if (!modal.classList.contains('show')) _confirmReturnFocus = document.activeElement;
   var setText = function (id, txt) {
     var el = document.getElementById(id);
     if (el) el.textContent = txt || '';
@@ -268,22 +278,33 @@ function askConfirm(opts) {
   if (okBtn) {
     okBtn.textContent = o.okText || '确定';
     okBtn.classList.toggle('danger', !!o.danger);
-    try { okBtn.focus(); } catch (e) {}
   }
   var cancelBtn = document.getElementById('confirmCancelBtn');
   if (cancelBtn) {
     cancelBtn.style.display = o.hideCancel ? 'none' : '';
-    if (!o.hideCancel) { try { cancelBtn.focus(); } catch (e) {} }
   }
   modal.classList.add('show');
+  // 必须在弹窗显示后再聚焦；隐藏元素无法获得焦点
+  if (o.hideCancel) {
+    if (okBtn) { try { okBtn.focus(); } catch (e) {} }
+  } else if (cancelBtn) {
+    try { cancelBtn.focus(); } catch (e) {}
+  }
   return new Promise(function (resolve) { _confirmResolver = resolve; });
 }
 
 function resolveConfirm(ok) {
   var modal = document.getElementById('confirmModal');
   if (modal) modal.classList.remove('show');
+  var cancelBtn = document.getElementById('confirmCancelBtn');
+  if (cancelBtn) cancelBtn.style.display = '';
+  var back = _confirmReturnFocus;
+  _confirmReturnFocus = null;
   var r = _confirmResolver;
   _confirmResolver = null;
+  if (back && back.isConnected && typeof back.focus === 'function') {
+    try { back.focus(); } catch (e) {}
+  }
   if (r) { try { r(!!ok); } catch (e) {} }
 }
 
