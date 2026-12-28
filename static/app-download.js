@@ -343,7 +343,7 @@ var DL_ALL_CONCURRENCY = 10; // 提交并发（实际下载并发由服务端控
 function _dlAllScopeLabel(scope) {
   if (scope === 'video') return '视频';
   if (scope === 'image') return '图文';
-  return '全部作品';
+  return '全部内容';
 }
 
 function _dlAllKindMatch(it, scope) {
@@ -357,7 +357,7 @@ function openDlAllScope() {
   var nick = (currentUser && currentUser.nickname) || '该作者';
   var preset = (currentTab === 'video' || currentTab === 'image') ? currentTab : 'all';
   var scopes = [
-    ['all', '全部作品'],
+    ['all', '全部内容'],
     ['video', '仅视频'],
     ['image', '仅图文']
   ];
@@ -372,8 +372,7 @@ function openDlAllScope() {
   if (titleEl) titleEl.textContent = '下载全部 · ' + nick;
   var descEl = document.getElementById('dlAllScopeDesc');
   if (descEl) {
-    descEl.textContent = '从第 1 页开始汇总该作者未下载的作品，每次最多提交 ' +
-      DL_ALL_LIMIT + ' 条；已下载的作品会自动跳过。';
+    descEl.textContent = '每批最多提交 ' + DL_ALL_LIMIT + ' 条未下载内容；已下载自动跳过。';
   }
   var modal = document.getElementById('dlAllScopeModal');
   if (modal) modal.classList.add('show');
@@ -510,12 +509,12 @@ async function downloadAllByScope(scope) {
         msg = '该作者没有可下载的' + scopeLabel + '作品';
         lines.push('其余 ' + outOfScope + ' 条不在所选范围内');
       } else {
-        msg = '该作者的' + (scope === 'all' ? '全部作品' : scopeLabel + '作品') + '均已下载';
+        msg = '该作者的' + (scope === 'all' ? '全部内容' : scopeLabel + '作品') + '均已下载';
         if (skipDownloaded) lines.push('已跳过已下载作品 ' + skipDownloaded + ' 条');
         if (outOfScope) lines.push('另有 ' + outOfScope + ' 条不在所选范围内');
       }
     } else {
-      msg = '已扫描 ' + scanned + ' 页，未找到未下载的' + (scope === 'all' ? '作品' : scopeLabel + '作品');
+      msg = '已扫描 ' + scanned + ' 页，未找到未下载的' + (scope === 'all' ? '内容' : scopeLabel + '作品');
       lines.push('本次最多扫描 ' + DL_ALL_MAX_PAGES + ' 页，可稍后重试或换一个范围');
       if (outOfScope) lines.push('其中 ' + outOfScope + ' 条不在所选范围内');
       if (skipDownloaded) lines.push('其中 ' + skipDownloaded + ' 条已下载');
@@ -533,7 +532,7 @@ async function downloadAllByScope(scope) {
   var okStart = await askConfirm({
     title: '下载全部 · ' + nick,
     message: (scope === 'all'
-      ? ('将下载该作者的 ' + todo.length + ' 条未下载作品，确认开始？')
+      ? ('将下载该作者的 ' + todo.length + ' 条未下载内容，确认开始？')
       : ('将下载该作者的 ' + todo.length + ' 条未下载' + scopeLabel + '作品，确认开始？')),
     lines: confirmLines,
     foot: '任务会进入底部下载队列，可在下载任务面板查看进度。',
