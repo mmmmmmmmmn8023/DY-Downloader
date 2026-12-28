@@ -725,6 +725,21 @@ function renderUserCard(user) {
 }
 
 // ==================== 用户主页模式 ====================
+// 翻页后回到标签栏/列表顶部：优先 tabs，隐藏时回页面顶部。
+function scrollUserPageToTop() {
+  try {
+    var tabs = document.getElementById('tabs');
+    if (!tabs || tabs.classList.contains('hidden')) {
+      window.scrollTo(0, 0);
+      return;
+    }
+    var nav = document.querySelector('.navbar');
+    var navH = nav ? nav.getBoundingClientRect().height : 0;
+    var tabsTop = tabs.getBoundingClientRect().top + (window.pageYOffset || window.scrollY || 0);
+    window.scrollTo(0, Math.max(0, tabsTop - navH));
+  } catch (e) {}
+}
+
 // 与 BLBLD 的 loadVideoPage 一致的翻页加载：上一页/页码/下一页/共 N 页
 async function loadUserPage(page) {
   if (!currentUser || !currentUser.sec_uid) return false;
@@ -746,6 +761,7 @@ async function loadUserPage(page) {
     updateTabCounts();
     renderUserCard(currentUser);
     renderCurrentItems();
+    scrollUserPageToTop();
     return true;
   }
 
@@ -782,6 +798,7 @@ async function loadUserPage(page) {
     updateTabCounts();
     renderUserCard(currentUser);
     renderCurrentItems();
+    scrollUserPageToTop();
     if (page === 1 && !parsedItems.length) showToast('该作者暂无作品', 'warn');
     return true;
   } catch (e) {

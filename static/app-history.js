@@ -175,6 +175,7 @@ function renderHistory() {
       icon = 'ic-inbox';
     }
     body.innerHTML = _histEmpty(icon, tip, hint);
+    if (body) body.scrollTop = 0;
     var pg0 = document.getElementById('historyPagination');
     if (pg0) pg0.innerHTML = '';
     var top0 = document.getElementById('historyPagerTop');
@@ -182,6 +183,7 @@ function renderHistory() {
     return;
   }
   body.innerHTML = (historyItems || []).map(historyItemHtml).join('');
+  if (body) body.scrollTop = 0;
   renderHistoryPagination();
 }
 
