@@ -299,7 +299,6 @@ function selfCardHtml(it, source) {
     ? '<button class="btn-remove" data-remove-kind="' + removeKind + '" data-aweme-id="' + escapeAttr(id) +
       '" data-aweme-type="' + escapeAttr(awemeType) + '" onclick="removeSelfItem(this)">移除</button>'
     : '';
-  var actions = (direct || dlBtn || removeBtn) ? (direct + dlBtn + removeBtn) : '';
   // 收藏作者：加入/移出「常用作者」（与顶部「收藏当前」同一份 favUps）
   var sec = String(it.sec_uid || '');
   var isFav = !!(sec && typeof isFavUp === 'function' && isFavUp(sec));
@@ -309,11 +308,13 @@ function selfCardHtml(it, source) {
       '" onclick="selfToggleFavAuthor(this)" title="' + escapeAttr(isFav ? '已收藏；如需移除请到「常用作者」列表点 ×' : '把作者加入常用作者') + '">' +
       (isFav ? '已收藏' : '收藏作者') + '</button>'
     : '';
+  // 操作栏统一顺序：收藏作者 → 移除 → 直达 → 下载，与 BLD 保持一致
+  var actions = (favBtn || removeBtn || direct || dlBtn) ? (favBtn + removeBtn + direct + dlBtn) : '';
   return '<div class="self-card" data-id="' + escapeAttr(id) + '">' +
     '<div class="sc-cover-wrap">' + imgHtml + '<span class="sc-duration">' + escapeHtml(badge) + '</span></div>' +
     '<div class="sc-body">' +
       '<div class="sc-title" title="' + escapeAttr(title) + '">' + escapeHtml(title) + '</div>' +
-      '<div class="sc-owner"><span class="sc-owner-name">@' + escapeHtml(author) + '</span>' + coopBadge + favBtn + '</div>' +
+      '<div class="sc-owner"><span class="sc-owner-name">@' + escapeHtml(author) + '</span>' + coopBadge + '</div>' +
       (actions ? '<div class="dy-actions">' + actions + '</div>' : '') +
     '</div>' +
   '</div>';

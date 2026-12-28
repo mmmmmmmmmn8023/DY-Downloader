@@ -144,13 +144,19 @@ function itemCard(it) {
     ? '<button class="btn-download downloaded" disabled>已下载</button>'
     : '<button class="btn-download" data-id="' + escapeAttr(id) + '" onclick="downloadItem(this.dataset.id)">' +
       '下载</button>';
-  var titleHtml = '<div class="dy-title-wrap"><div class="dy-title">' + escapeHtml(title) + '</div></div>';
   var hasImage = kind === 'image' ? images.length > 0 : !!coverSrc;
   var typeBadge = '<span class="dy-type ' + typeCls + '">' + typeLabel + '</span>';
   var hasText = desc && desc !== '-' && desc !== title.trim();
   // 有图也显示与标题不同的独立文案；标题与文案相同时不重复渲染。
   var showText = hasText;
-  var textHtml = showText
+  // 有图的动态把独立文案收进固定两行文案区，媒体容器仍与视频封面从同一水平线开始。
+  var imageCaptionInHead = hasImage && showText;
+  var headTextHtml = imageCaptionInHead
+    ? '<div class="dy-text dy-title-caption">' + escapeHtml(desc) + '</div>'
+    : '';
+  var titleWrapClass = 'dy-title-wrap' + (imageCaptionInHead ? ' has-caption' : '') + (titleRaw ? ' has-title' : '');
+  var titleHtml = '<div class="' + titleWrapClass + '"><div class="dy-title">' + escapeHtml(title) + '</div>' + headTextHtml + '</div>';
+  var textHtml = (showText && !imageCaptionInHead)
     ? '<div class="dy-text' + (hasImage ? '' : ' dy-text-fill') + '">' + escapeHtml(desc) + '</div>'
     : '';
   var coverHtml = '';

@@ -256,11 +256,45 @@
       max-height: none;
       overflow: visible;
     }
-    .fav-up-more{
+    .fav-up-head .fav-up-more{
       display: none;
       flex: 0 0 auto;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      height: 32px;
+      min-height: 32px;
+      padding: 0 12px;
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 999px;
+      color: #c9d1d9;
+      font-size: 12px;
+      line-height: 1;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: border-color .2s, background .2s, color .2s;
     }
-    .fav-up-more.visible{ display: inline-block; }
+    .fav-up-head .fav-up-more.visible{ display: inline-flex; }
+    .fav-up-head .fav-up-more::after{
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-right: 1.5px solid currentColor;
+      border-bottom: 1.5px solid currentColor;
+      transform: translateY(-1px) rotate(45deg);
+      transition: transform .2s;
+    }
+    .fav-up-head .fav-up-more.expanded::after{
+      transform: translateY(2px) rotate(-135deg);
+    }
+    @media (hover: hover) and (pointer: fine){
+      .fav-up-head .fav-up-more:hover{
+        color: #e6edf3;
+        border-color: #fe2c55;
+        background: #21262d;
+      }
+    }
     .fav-up-empty{
       font-size: 12px;
       color: #484f58;
@@ -1038,12 +1072,20 @@
        固定高度后：一行标题的卡在标题下方留白，两行的卡正好占满，两者封面同高。 */
     .dynamic-card .dy-title-wrap{
       flex-shrink: 0;
+      height: 40.6px;
       min-height: 40.6px;
       min-width: 0;
+      overflow: hidden;
       display: flex;
       flex-direction: column;
       justify-content: flex-start;
     }
+    /* 图文正文进入文案区：有标题时标题 1 行 + 正文 1 行；只有其一则占满 2 行。 */
+    .dynamic-card .dy-title-wrap.has-caption.has-title .dy-title{ -webkit-line-clamp: 1; }
+    .dynamic-card .dy-title-wrap.has-caption .dy-title + .dy-text{
+      margin-top: 0; -webkit-line-clamp: 1;
+    }
+    .dynamic-card .dy-title-wrap.has-caption:not(.has-title) .dy-text{ -webkit-line-clamp: 2; }
 
     /* 图文九宫格外层：原来 HTML 里有这个 div 但没写任何样式，
        属于「有壳无规则」的冗余层级。这里给它明确职责 ——
@@ -2505,9 +2547,14 @@
       display: inline-flex;
       align-items: center;
       cursor: pointer;
+      appearance: none;
+      -webkit-appearance: none;
+      background: transparent;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      font: inherit;
       font-size: 15px;
       color: #7d8590;
-      border-bottom: 2px solid transparent;
       transition: 0.2s;
     }
     @media (hover: hover) and (pointer: fine){
@@ -2770,8 +2817,46 @@
     }
     .self-card .sc-owner{ font-size: 12px; color: #7d8590; display: flex; align-items: center; gap: 6px; min-width: 0; }
     .self-card .sc-owner-name{ min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .self-card .sc-fav-btn{ margin-left: auto; flex: 0 0 auto; padding: 2px 8px; font-size: 11px; border-radius: 999px; }
-    .self-card .dy-actions{ margin-top: auto; display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+    .self-card .dy-actions{
+      margin-top: auto;
+      display: flex;
+      flex-wrap: nowrap;
+      gap: 4px;
+      align-items: center;
+      justify-content: flex-end;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .self-card .dy-actions::-webkit-scrollbar{ display: none; }
+    .self-card .dy-actions > .btn-favup,
+    .self-card .dy-actions > .btn-remove,
+    .self-card .dy-actions > .btn-direct,
+    .self-card .dy-actions > .btn-download{
+      flex: 0 0 auto;
+      min-width: 0;
+      height: 26px;
+      padding: 0 6px;
+      font-size: 11px;
+      line-height: 24px;
+      border-radius: 5px;
+      box-sizing: border-box;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      white-space: nowrap;
+    }
+    @media (min-width: 401px) and (max-width: 680px){
+      .self-card .dy-actions{ gap: 2px; }
+      .self-card .dy-actions > .btn-favup,
+      .self-card .dy-actions > .btn-remove,
+      .self-card .dy-actions > .btn-direct,
+      .self-card .dy-actions > .btn-download{
+        height: 22px;
+        padding: 0 3px;
+        font-size: 9px;
+        line-height: 20px;
+      }
+    }
     .hidden{ display: none; }
 
     /* ===== 作者信息页脚（方案 C：卡片胶囊） ===== */
@@ -3112,7 +3197,7 @@ body.cookie-gated{ overflow: hidden; }
   .dyn-grid .dynamic-card .dy-time{ font-size: 9px; }
   .dyn-grid .dynamic-card .dy-play-btn{ width: 26px; height: 26px; left: 6px; bottom: 6px; }
   .dyn-grid .dynamic-card .dy-play-btn svg{ width: 12px; height: 12px; }
-  .dyn-grid .dynamic-card .dy-title-wrap{ min-height: 32px; }
+  .dyn-grid .dynamic-card .dy-title-wrap{ height: 33.6px; min-height: 33.6px; }
   .dyn-grid .dynamic-card .dy-title{ font-size: 12px; line-height: 1.4; }
   .dyn-grid .dynamic-card .dy-text{ font-size: 11px; line-height: 1.45; }
   .dyn-grid .dynamic-card .dy-cover-wrap, .dyn-grid .dynamic-card .dy-images-wrap{ margin-top: 6px; }

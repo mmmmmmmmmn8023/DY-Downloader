@@ -594,17 +594,21 @@ function _updateFavUpMore() {
   var moreBtn = document.getElementById('favUpMore');
   if (!box || !moreBtn) return;
   if (!favUps.length) {
-    moreBtn.classList.remove('visible');
+    moreBtn.classList.remove('visible', 'expanded');
     moreBtn.textContent = '更多';
+    moreBtn.setAttribute('aria-expanded', 'false');
     return;
   }
   if (box.classList.contains('expanded')) {
-    moreBtn.classList.add('visible');
+    moreBtn.classList.add('visible', 'expanded');
     moreBtn.textContent = '收起';
+    moreBtn.setAttribute('aria-expanded', 'true');
   } else {
     var overflow = box.scrollHeight > box.clientHeight + 1;
     moreBtn.classList.toggle('visible', overflow);
+    moreBtn.classList.remove('expanded');
     moreBtn.textContent = '更多';
+    moreBtn.setAttribute('aria-expanded', 'false');
   }
 }
 
