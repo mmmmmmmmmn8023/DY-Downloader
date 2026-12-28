@@ -261,7 +261,7 @@ function _selfTabLabel(tab) {
 function selfCardHtml(it, source) {
   it = it || {};
   var id = String(it.aweme_id || '');
-  var title = String(it.title || '无标题');
+  var title = String(it.title || it.desc || '无标题');
   var author = String(it.author || '未知作者');
   var kind = it.kind === 'image' ? 'image' : 'video';
   var co = Array.isArray(it.co_creators) ? it.co_creators : [];

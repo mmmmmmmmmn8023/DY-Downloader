@@ -66,6 +66,7 @@ document.addEventListener('click', function (e) {
       ['liveModal', closeLiveModal, 'modal'],
       ['historyView', closeHistoryView, 'history'],
       ['imgPreview', closeImagePreview, 'modal'],
+      ['videoPreview', closeVideoPreview, 'modal'],
       ['selfView', closeSelfView, 'history']
     ];
   }
@@ -127,6 +128,8 @@ document.addEventListener('click', function (e) {
   if (hv) obs.observe(hv, { attributes: true, attributeFilter: ['class', 'style'] });
   var ip = document.getElementById('imgPreview');
   if (ip) obs.observe(ip, { attributes: true, attributeFilter: ['class'] });
+  var vp = document.getElementById('videoPreview');
+  if (vp) obs.observe(vp, { attributes: true, attributeFilter: ['class'] });
   var sv = document.getElementById('selfView');
   if (sv) obs.observe(sv, { attributes: true, attributeFilter: ['class'] });
   syncGuard();

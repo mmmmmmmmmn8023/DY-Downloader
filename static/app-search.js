@@ -11,11 +11,15 @@ var batchSubmitting = false;
 function normalizeItem(it) {
   it = it || {};
   var kind = it.kind === 'image' ? 'image' : 'video';
+  var titleRaw = String(it.title || '').trim();
+  var descRaw = String(it.desc || '').trim();
+  var displayTitle = titleRaw || descRaw || '无标题';
+  var displayDesc = descRaw || titleRaw || '';
   return {
     aweme_id: String(it.aweme_id || ''),
     kind: kind,
-    title: String(it.title || '无标题'),
-    desc: String(it.desc || it.title || ''),
+    title: displayTitle,
+    desc: displayDesc,
     author: String(it.author || ''),
     author_uid: String(it.author_uid || ''),
     author_unique_id: String(it.author_unique_id || ''),
@@ -112,8 +116,9 @@ function itemCard(it) {
   var isDl = downloadedSet.has(id);
   var checked = selectedIds.has(id);
   var coverSrc = it.cover ? thumbUrl(it.cover) : '';
-  var title = String(it.title || '无标题');
+  var titleRaw = String(it.title || '').trim();
   var desc = String(it.desc || '').trim();
+  var title = titleRaw || (desc && desc !== '-' ? desc : '') || '无标题';
   var images = (Array.isArray(it.images) ? it.images : []).map(function (im) {
     return im && im.url ? String(im.url) : '';
   }).filter(Boolean);
@@ -143,9 +148,10 @@ function itemCard(it) {
   var hasImage = kind === 'image' ? images.length > 0 : !!coverSrc;
   var typeBadge = '<span class="dy-type ' + typeCls + '">' + typeLabel + '</span>';
   var hasText = desc && desc !== '-' && desc !== title.trim();
-  var showText = hasText && !hasImage;
+  // 有图也显示与标题不同的独立文案；标题与文案相同时不重复渲染。
+  var showText = hasText;
   var textHtml = showText
-    ? '<div class="dy-text dy-text-fill">' + escapeHtml(desc) + '</div>'
+    ? '<div class="dy-text' + (hasImage ? '' : ' dy-text-fill') + '">' + escapeHtml(desc) + '</div>'
     : '';
   var coverHtml = '';
   if (kind === 'video') {

@@ -556,7 +556,7 @@
     }
     .dyn-filter-btn.active{
       color: #fff;
-      background: linear-gradient(135deg, #fe2c55, #ff9bbb);
+      background: #fe2c55;
       border-color: transparent;
       box-shadow: 0 2px 8px rgba(254,44,85,0.35);
     }
@@ -2538,7 +2538,7 @@
       .fav-sub-tab:hover{ color: #e6edf3; border-color: #fe2c55; }
     }
     .fav-sub-tab.active{
-      color: #fff; background: linear-gradient(135deg, #fe2c55, #ff6b81);
+      color: #fff; background: #fe2c55;
       border-color: transparent; box-shadow: 0 2px 8px rgba(254, 44, 85, 0.35);
     }
     .fav-sub-tab span{
