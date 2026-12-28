@@ -29,9 +29,13 @@ __all__ = [
     "build_detail_params",
     "build_digg_params",
     "build_collect_params",
+    "build_collects_params",
+    "build_collect_videos_params",
     "sign_query",
     "request_likes",
     "request_bookmarks",
+    "request_collects",
+    "request_collect_videos",
     "request_profile_other",
     "request_posts",
     "request_detail",
@@ -55,6 +59,8 @@ _POSTS_API = "https://www.douyin.com/aweme/v1/web/aweme/post/"
 _DETAIL_API = "https://www.douyin.com/aweme/v1/web/aweme/detail/"
 _DIGG_API = "https://www.douyin.com/aweme/v1/web/commit/item/digg/"
 _COLLECT_API = "https://www.douyin.com/aweme/v1/web/aweme/collect/"
+_COLLECTS_API = "https://www.douyin.com/aweme/v1/web/collects/list/"
+_COLLECTS_VIDEO_API = "https://www.douyin.com/aweme/v1/web/collects/video/list/"
 
 # 抖音只对部分接口要求 x-secsdk-web-signature。与公开实现保持一致，
 # 其他接口只带 a_bogus；这样 Cookie 缺少 UIFID 时也不会把未受保护接口全部拦死。
@@ -214,6 +220,27 @@ def build_collect_params():
     return _build_write_params()
 
 
+def build_collects_params(cursor=0, count=20):
+    """收藏夹文件夹列表参数：只列当前 Cookie 账号自己的收藏夹。"""
+    params = _base_params()
+    params.update({
+        "cursor": str(max(0, int(cursor or 0))),
+        "count": str(max(1, min(50, int(count or 20)))),
+    })
+    return params
+
+
+def build_collect_videos_params(collects_id, cursor=0, count=18):
+    """某个收藏夹内的作品列表参数；抖音的字段名是 collects_id。"""
+    params = _base_params()
+    params.update({
+        "collects_id": str(collects_id or "").strip(),
+        "cursor": str(max(0, int(cursor or 0))),
+        "count": str(max(1, min(50, int(count or 18)))),
+    })
+    return params
+
+
 def sign_query(params, body="", cookie="", url=""):
     """返回 (signed_query, signed_headers)。body 必须是实际发送的字节串。
 
@@ -336,6 +363,38 @@ def request_bookmarks(cursor=0, count=18, *, cookie, timeout=25,
         },
     )
     resp = _send("POST", _BOOKMARKS_API + "?" + signed_query, headers, body=body,
+                 timeout=timeout, proxy=proxy, verify=verify)
+    return _parse_response(resp)
+
+
+def request_collects(cursor=0, count=20, *, cookie, timeout=25,
+                     proxy=None, verify=True):
+    """请求当前账号的收藏夹（文件夹）列表。"""
+    params = build_collects_params(cursor, count)
+    signed_query, extra = sign_query(params, cookie=cookie, url=_COLLECTS_API)
+    headers = _headers(
+        cookie,
+        referer=("https://www.douyin.com/user/self"
+                 "?from_tab_name=main&showTab=favorite_collection"),
+        extra=extra,
+    )
+    resp = _send("GET", _COLLECTS_API + "?" + signed_query, headers,
+                 timeout=timeout, proxy=proxy, verify=verify)
+    return _parse_response(resp)
+
+
+def request_collect_videos(collects_id, cursor=0, count=18, *, cookie, timeout=25,
+                           proxy=None, verify=True):
+    """请求某个收藏夹内的作品列表。"""
+    params = build_collect_videos_params(collects_id, cursor, count)
+    signed_query, extra = sign_query(params, cookie=cookie, url=_COLLECTS_VIDEO_API)
+    headers = _headers(
+        cookie,
+        referer=("https://www.douyin.com/user/self"
+                 "?from_tab_name=main&showTab=favorite_collection"),
+        extra=extra,
+    )
+    resp = _send("GET", _COLLECTS_VIDEO_API + "?" + signed_query, headers,
                  timeout=timeout, proxy=proxy, verify=verify)
     return _parse_response(resp)
 

@@ -14,7 +14,7 @@ from ..core import db, item_cache
 from .cooperation import parse_cooperation
 from .sign import (
     request_likes, request_bookmarks, request_profile_other, request_posts,
-    request_digg, request_collect,
+    request_digg, request_collect, request_collects, request_collect_videos,
 )
 from .parser import _clean_title, _media_allowed
 from .user import normalize_user
@@ -24,6 +24,7 @@ SELF_CACHE_KEY = "douyin_self_profile"
 SELF_CACHE_TTL = 6 * 3600
 _SELF_LIST_CACHE = {}
 _SELF_LIST_CACHE_TTL = 300
+_SELF_FOLDERS_CACHE = {}
 _AUTHOR_PROFILE_CACHE = {}
 _AUTHOR_PROFILE_CACHE_TTL = 600
 _AUTHOR_POSTS_CACHE = {}
@@ -85,6 +86,7 @@ def _collect_total(value):
 def clear_self_cache():
     """Cookie 变化/清除时使缓存的抖音账号资料失效。"""
     _SELF_LIST_CACHE.clear()
+    _SELF_FOLDERS_CACHE.clear()
     _AUTHOR_PROFILE_CACHE.clear()
     _AUTHOR_POSTS_CACHE.clear()
     _USER_PAGE_CACHE.clear()
@@ -342,6 +344,187 @@ def self_list(kind, cursor=0, count=18, cookie=None):
     raise RuntimeError(last_err)
 
 
+def _normalize_self_folders(raw_items):
+    """标准化抖音收藏夹列表：id 用 collects_id_str，避免大整数精度丢失。"""
+    out = []
+    seen = set()
+    if not isinstance(raw_items, list):
+        return out
+    for raw in raw_items:
+        if not isinstance(raw, dict):
+            continue
+        fid = str(raw.get("collects_id_str") or raw.get("collects_id") or "").strip()
+        if not fid or fid in seen:
+            continue
+        seen.add(fid)
+        title = str(raw.get("collects_name") or raw.get("name") or "未命名收藏夹").strip() or "未命名收藏夹"
+        out.append({
+            "id": fid,
+            "title": title,
+            "media_count": max(0, _as_int(raw.get("total_number"), 0)),
+        })
+    return out
+
+
+def self_folders(cookie=None):
+    """获取当前抖音账号的收藏夹（文件夹）列表。仅列当前 Cookie 自己的收藏夹。"""
+    ck = _resolve_cookie(cookie)
+    if not ck:
+        raise RuntimeError("未设置抖音 Cookie，请先在账号设置中填写")
+    if len(ck) > MAX_COOKIE_LEN:
+        raise RuntimeError("Cookie 过长")
+    tag = _cookie_tag(ck)
+    cached = _SELF_FOLDERS_CACHE.get(tag)
+    if cached and (time.time() - cached[0]) <= _SELF_LIST_CACHE_TTL:
+        return dict(cached[1])
+    proxy, verify = _http_config()
+    folders = []
+    seen_ids = set()
+    cursor = 0
+    total = 0
+    for _page in range(20):
+        data = None
+        last_err = "获取收藏夹失败"
+        for attempt in range(2):
+            try:
+                status, data, snippet = request_collects(
+                    cursor, 20, cookie=ck, proxy=proxy, verify=verify)
+            except Exception as e:
+                data = None
+                last_err = "获取收藏夹失败：%s" % _short_error(e, 160)
+                if attempt == 0:
+                    time.sleep(0.8)
+                    continue
+                raise RuntimeError(last_err)
+            snippet = _short_error(snippet or "", 160)
+            if status != 200 or not isinstance(data, dict):
+                last_err = "抖音收藏夹接口返回 HTTP %s%s" % (
+                    status, ("：" + snippet) if snippet else "")
+                if attempt == 0 and (status in (403, 429, 500, 502, 503, 504) or data is None):
+                    time.sleep(0.8)
+                    continue
+                raise RuntimeError(last_err)
+            code = data.get("status_code")
+            msg = _short_error(data.get("status_msg") or "", 80)
+            if code not in (0, None):
+                if code == 8 or "未登录" in msg:
+                    raise RuntimeError("Cookie 无效或已过期")
+                last_err = "抖音收藏夹接口返回 status_code=%s%s" % (
+                    code, ("（%s）" % msg) if msg else "")
+                if attempt == 0:
+                    time.sleep(0.8)
+                    continue
+                raise RuntimeError(last_err)
+            break
+        if data is None:
+            raise RuntimeError(last_err)
+        for f in _normalize_self_folders(data.get("collects_list")):
+            if f["id"] in seen_ids:
+                continue
+            seen_ids.add(f["id"])
+            folders.append(f)
+        try:
+            total = max(total, int(data.get("total_number") or 0))
+        except Exception:
+            pass
+        has_more = bool(_as_int(data.get("has_more"), 0))
+        next_cursor = data.get("cursor")
+        if not has_more or next_cursor is None or str(next_cursor) == str(cursor):
+            break
+        cursor = next_cursor
+        time.sleep(0.2)
+    res = {"folders": folders, "total": total or len(folders), "has_more": False}
+    try:
+        if len(_SELF_FOLDERS_CACHE) > 64:
+            _SELF_FOLDERS_CACHE.clear()
+        _SELF_FOLDERS_CACHE[tag] = (time.time(), dict(res))
+    except Exception:
+        pass
+    return dict(res)
+
+
+def self_folder_items(collects_id, cursor=0, count=18, cookie=None):
+    """获取某个抖音收藏夹内的作品（一页，cursor 为游标）。"""
+    fid = str(collects_id or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", fid):
+        raise RuntimeError("无效的收藏夹 ID")
+    ck = _resolve_cookie(cookie)
+    if not ck:
+        raise RuntimeError("未设置抖音 Cookie，请先在账号设置中填写")
+    if len(ck) > MAX_COOKIE_LEN:
+        raise RuntimeError("Cookie 过长")
+    cursor_i = max(0, _as_int(cursor, 0))
+    count_i = max(1, min(50, _as_int(count, 18) or 18))
+    cache_key = (_cookie_tag(ck), "favorites_folder", fid, cursor_i, count_i)
+    cached = _SELF_LIST_CACHE.get(cache_key)
+    if cached and (time.time() - cached[0]) <= _SELF_LIST_CACHE_TTL:
+        return dict(cached[1])
+    proxy, verify = _http_config()
+    last_err = "获取收藏夹作品失败"
+    for attempt in range(2):
+        try:
+            status, data, snippet = request_collect_videos(
+                fid, cursor_i, count_i, cookie=ck,
+                proxy=proxy, verify=verify)
+        except Exception as e:
+            last_err = "获取收藏夹作品失败：%s" % _short_error(e, 160)
+            if attempt == 0:
+                time.sleep(0.8)
+                continue
+            raise RuntimeError(last_err)
+        snippet = _short_error(snippet or "", 160)
+        if status != 200 or not isinstance(data, dict):
+            last_err = "抖音收藏夹作品接口返回 HTTP %s%s" % (
+                status, ("：" + snippet) if snippet else "")
+            if attempt == 0 and (status in (403, 429, 500, 502, 503, 504) or data is None):
+                time.sleep(0.8)
+                continue
+            raise RuntimeError(last_err)
+        code = data.get("status_code")
+        msg = _short_error(data.get("status_msg") or "", 80)
+        if code not in (0, None):
+            if code == 8 or "未登录" in msg:
+                raise RuntimeError("Cookie 无效或已过期")
+            last_err = "抖音收藏夹作品接口返回 status_code=%s%s" % (
+                code, ("（%s）" % msg) if msg else "")
+            if attempt == 0:
+                time.sleep(0.8)
+                continue
+            raise RuntimeError(last_err)
+        items_raw = data.get("aweme_list")
+        if items_raw is None:
+            items_raw = []
+        if not isinstance(items_raw, list):
+            last_err = "抖音接口未返回收藏夹作品列表"
+            if attempt == 0:
+                time.sleep(0.8)
+                continue
+            raise RuntimeError(last_err)
+        has_more = bool(_as_int(data.get("has_more"), 0))
+        if not items_raw and has_more:
+            last_err = "抖音接口返回空收藏夹作品列表（可能被风控）"
+            if attempt == 0:
+                time.sleep(0.8)
+                continue
+            raise RuntimeError(last_err)
+        next_cursor = _as_int(data.get("cursor", data.get("max_cursor")), 0)
+        res = {
+            "items": _normalize_items(items_raw),
+            "cursor": next_cursor,
+            "has_more": has_more,
+            "kind": "favorites",
+            "collects_id": fid,
+        }
+        try:
+            if len(_SELF_LIST_CACHE) > 64:
+                _SELF_LIST_CACHE.clear()
+            _SELF_LIST_CACHE[cache_key] = (time.time(), dict(res))
+        except Exception:
+            pass
+        return res
+    raise RuntimeError(last_err)
+
+
 def _item_type_for_digg(aweme_type):
     """抖音点赞接口的 item_type：XgVideo(107) 为 1，其余为 0。"""
     return 1 if _as_int(aweme_type, 0) == 107 else 0
@@ -383,6 +566,8 @@ def _sync_self_caches_after_remove(kind, cookie):
                 _SELF_LIST_CACHE.pop(key, None)
         except Exception:
             pass
+    if kind == "favorites":
+        _SELF_FOLDERS_CACHE.clear()
     try:
         cache = db.get_raw_config().get(SELF_CACHE_KEY)
         if isinstance(cache, dict) and cache.get("cookie_tag") == tag:

@@ -2448,13 +2448,30 @@
       margin-left: 4px;
     }
     /* 收藏夹子 TAB 栏（每个收藏夹一个 TAB，全部在最前） */
-    
-    
-    
-    
-    
-    
-    
+    .fav-sub-tabs{
+      display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 8px;
+      align-self: center; margin-left: 8px; padding: 0; min-width: 0;
+      flex: 0 1 auto; scrollbar-width: none;
+    }
+    .fav-sub-tabs::-webkit-scrollbar{ display: none; }
+    .fav-sub-tab{
+      flex: 0 0 auto; padding: 6px 12px; min-height: 36px; cursor: pointer;
+      font-size: 13px; color: #c9d1d9; background: #161b22;
+      border: 1px solid #30363d; border-radius: 999px; white-space: nowrap;
+      display: flex; align-items: center; gap: 6px; transition: 0.2s;
+    }
+    @media (hover: hover) and (pointer: fine){
+      .fav-sub-tab:hover{ color: #e6edf3; border-color: #fe2c55; }
+    }
+    .fav-sub-tab.active{
+      color: #fff; background: linear-gradient(135deg, #fe2c55, #ff6b81);
+      border-color: transparent; box-shadow: 0 2px 8px rgba(254, 44, 85, 0.35);
+    }
+    .fav-sub-tab span{
+      font-size: 12px; background: rgba(255, 255, 255, 0.15);
+      padding: 1px 6px; border-radius: 999px;
+    }
+    .fav-sub-tab.active span{ background: rgba(255, 255, 255, 0.28); }
     .self-grid{
       display: grid;
       grid-template-columns: repeat(4, 1fr);

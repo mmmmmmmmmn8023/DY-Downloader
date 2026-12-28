@@ -1335,7 +1335,27 @@ def api_self_likes(h, params):
 
 
 def api_self_favorites(h, params):
-    _api_self_list(h, params, "favorites")
+    collects_id = str((params.get("collects_id") or params.get("folder_id") or [""])[0] or "").strip()
+    if not collects_id:
+        _api_self_list(h, params, "favorites")
+        return
+    cursor = (params.get("cursor") or ["0"])[0]
+    count = (params.get("count") or ["18"])[0]
+    try:
+        res = dy_webclient.self_folder_items(collects_id, cursor=cursor, count=count)
+    except Exception as e:
+        h._json({"ok": False, "error": str(e)[:260]})
+        return
+    h._json({"ok": True, **res})
+
+
+def api_self_favorite_folders(h, params):
+    try:
+        res = dy_webclient.self_folders()
+    except Exception as e:
+        h._json({"ok": False, "error": str(e)[:260]})
+        return
+    h._json({"ok": True, **res})
 
 
 def _api_self_remove(h, data, kind):
@@ -1866,25 +1886,6 @@ def api_live_config(h, data):
     h._json(out)
 
 
-def api_logs_download(h, params):
-    if not os.path.isfile(LOG_FILE):
-        h._error("日志不存在", 404)
-        return
-    try:
-        size = os.path.getsize(LOG_FILE)
-        with open(LOG_FILE, "rb") as f:
-            if size > 1024 * 1024:
-                f.seek(size - 1024 * 1024)
-            data = f.read()
-    except OSError as e:
-        h._error("读取日志失败：%s" % e, 500)
-        return
-    h._send_bytes(data, 200, "text/plain; charset=utf-8", {
-        "Content-Disposition": 'attachment; filename="dydl-server.log"',
-        "Cache-Control": "no-store",
-    })
-
-
 def _avatar_cache_dir():
     return os.path.join(db.DATA_DIR, ".cache", "avatars")
 
@@ -2081,12 +2082,12 @@ _ROUTES_GET.update({
     "/api/status": api_status,
     "/api/history": api_history_list,
     "/api/history/keys": api_history_keys,
-    "/api/logs/download": api_logs_download,
     "/api/thumbnail": api_thumbnail,
     "/api/cookie": api_cookie_get,
     "/api/self/info": api_self_info,
     "/api/self/likes": api_self_likes,
     "/api/self/favorites": api_self_favorites,
+    "/api/self/favorite-folders": api_self_favorite_folders,
     "/api/user/posts": api_user_posts,
     "/api/auto/status": api_auto_status,
     "/api/sync/status": api_sync_status,

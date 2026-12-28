@@ -251,19 +251,3 @@ async function importBackup(input) {
     if (input) input.value = '';
   }
 }
-
-async function downloadLogs() {
-  try {
-    var resp = await window.fetch('/api/logs/download');
-    if (!resp.ok) {
-      var msg = 'HTTP ' + resp.status;
-      try { var d = await resp.json(); if (d.error) msg = d.error; } catch (e) {}
-      throw new Error(msg);
-    }
-    var blob = await resp.blob();
-    _downloadBlob(blob, 'dydl-server.log');
-    showToast('日志已下载');
-  } catch (e) {
-    showToast(e.message || '下载日志失败', 'err');
-  }
-}

@@ -14,6 +14,11 @@ var selfLoadingTab = { likes: false, favorites: false };
 var selfError = { likes: '', favorites: '' };
 var selfPage = { likes: 1, favorites: 1 };
 var selfSeq = { likes: 0, favorites: 0 };
+var selfFavFolderId = '';          // '' = 全部收藏；非空 = 选中的抖音收藏夹
+var selfFavFolders = [];
+var selfFavFoldersLoaded = false;
+var selfFavFoldersLoading = false;
+var selfFavFoldersError = '';
 
 function _selfProfileAvatarUrl(p) {
   return (p && p.avatar) ? avatarImageUrl(String(p.avatar), 160) : '';
@@ -114,6 +119,12 @@ function resetSelfData() {
   selfError = { likes: '', favorites: '' };
   selfPage = { likes: 1, favorites: 1 };
   selfSeq = { likes: 0, favorites: 0 };
+  selfFavFolderId = '';
+  selfFavFolders = [];
+  selfFavFoldersLoaded = false;
+  selfFavFoldersLoading = false;
+  selfFavFoldersError = '';
+  renderSelfFavFolders();
 }
 
 function renderSelfHeader() {
@@ -147,6 +158,13 @@ function renderSelfHeader() {
 function selfDeclaredCount(tab) {
   var prof = selfProfile || {};
   if (tab === 'likes') return parseInt(prof.favoriting_count || 0, 10) || 0;
+  if (selfFavFolderId) {
+    for (var i = 0; i < (selfFavFolders || []).length; i++) {
+      if (String(selfFavFolders[i].id) === String(selfFavFolderId)) {
+        return parseInt(selfFavFolders[i].media_count || 0, 10) || 0;
+      }
+    }
+  }
   return parseInt(prof.collect_count || 0, 10) || 0;
 }
 
@@ -174,6 +192,66 @@ function updateSelfTabCounts() {
   var fc = document.getElementById('selfFavCount');
   if (lc) lc.textContent = String(selfTotalCount('likes'));
   if (fc) fc.textContent = String(selfTotalCount('favorites'));
+}
+
+function renderSelfFavFolders() {
+  var box = document.getElementById('selfFavFolderTabs');
+  if (!box) return;
+  var show = selfActiveTab === 'favorites';
+  box.classList.toggle('hidden', !show);
+  box.style.display = show ? 'flex' : 'none';
+  if (!show) return;
+  var prof = selfProfile || {};
+  var total = parseInt(prof.collect_count || 0, 10) || 0;
+  var html = '<div class="fav-sub-tab' + (!selfFavFolderId ? ' active' : '') +
+    '" data-fav-folder="" onclick="switchSelfFavFolder(this)" title="全部收藏">全部收藏 <span>' + total + '</span></div>';
+  var folders = selfFavFolders || [];
+  for (var i = 0; i < folders.length; i++) {
+    var f = folders[i] || {};
+    var id = String(f.id || '');
+    if (!id) continue;
+    var title = String(f.title || '未命名收藏夹');
+    var cnt = parseInt(f.media_count || 0, 10) || 0;
+    html += '<div class="fav-sub-tab' + (String(selfFavFolderId) === id ? ' active' : '') +
+      '" data-fav-folder="' + escapeAttr(id) + '" onclick="switchSelfFavFolder(this)" title="' + escapeAttr(title) + '">' +
+      escapeHtml(title) + ' <span>' + cnt + '</span></div>';
+  }
+  box.innerHTML = html;
+}
+
+async function loadSelfFavFolders() {
+  if (selfFavFoldersLoading) return;
+  selfFavFoldersLoading = true;
+  selfFavFoldersError = '';
+  try {
+    var d = await api('/api/self/favorite-folders');
+    if (!d || d.ok === false) throw new Error((d && d.error) || '加载收藏夹失败');
+    selfFavFolders = Array.isArray(d.folders) ? d.folders : [];
+    selfFavFoldersLoaded = true;
+  } catch (e) {
+    selfFavFoldersError = (e && e.message) || '加载收藏夹失败';
+  } finally {
+    selfFavFoldersLoading = false;
+    renderSelfFavFolders();
+  }
+}
+
+function switchSelfFavFolder(el) {
+  if (!el) return;
+  var id = el.dataset ? String(el.dataset.favFolder || '') : '';
+  if (id === selfFavFolderId) return;
+  selfFavFolderId = id;
+  selfItems.favorites = [];
+  selfCursor.favorites = 0;
+  selfHasMore.favorites = false;
+  selfLoaded.favorites = false;
+  selfLoadingTab.favorites = false;
+  selfError.favorites = '';
+  selfPage.favorites = 1;
+  selfSeq.favorites++;
+  renderSelfFavFolders();
+  if (!authUser) return;
+  loadSelfPage(1);
 }
 
 function _selfTabLabel(tab) {
@@ -282,6 +360,7 @@ function refreshSelfDownloadedButtons() {
 function renderSelfContent() {
   var box = document.getElementById('selfContent');
   if (!box) return;
+  renderSelfFavFolders();
   var tab = selfActiveTab;
   var label = _selfTabLabel(tab);
   var buffer = selfItems[tab] || [];
@@ -346,6 +425,7 @@ async function openSelfView() {
   }
   renderSelfHeader();
   renderSelfContent();
+  if (!selfFavFoldersLoaded && !selfFavFoldersLoading) loadSelfFavFolders();
   if (typeof refreshDownloadedIndex === 'function') {
     refreshDownloadedIndex().then(function () {
       if (selfViewOpen) refreshSelfDownloadedButtons();
@@ -368,6 +448,7 @@ function closeSelfView() {
 
 function switchSelfTab(tab) {
   if (tab !== 'likes' && tab !== 'favorites') return;
+  if (tab === 'favorites' && !selfFavFoldersLoaded && !selfFavFoldersLoading) loadSelfFavFolders();
   if (selfActiveTab === tab && selfLoaded[tab]) {
     renderSelfContent();
     return;
@@ -407,6 +488,9 @@ async function loadSelfPage(page) {
       var prevCursor = selfCursor[tab];
       var url = (tab === 'likes' ? '/api/self/likes' : '/api/self/favorites') +
         '?cursor=' + encodeURIComponent(selfCursor[tab] || 0) + '&count=18';
+      if (tab === 'favorites' && selfFavFolderId) {
+        url += '&collects_id=' + encodeURIComponent(selfFavFolderId);
+      }
       var d = await api(url);
       if (seq !== selfSeq[tab]) return;
       if (!d || d.ok === false) throw new Error((d && d.error) || '加载失败');
@@ -516,6 +600,10 @@ async function removeSelfItem(btn) {
       var field = isLikes ? 'favoriting_count' : 'collect_count';
       var v = parseInt(selfProfile[field] || 0, 10);
       if (v > 0) selfProfile[field] = v - 1;
+    }
+    if (!isLikes) {
+      selfFavFoldersLoaded = false;
+      loadSelfFavFolders();
     }
     var loadedPages = Math.max(1, Math.ceil(list.length / selfPerPage));
     if ((selfPage[kind] || 1) > loadedPages) selfPage[kind] = loadedPages;
