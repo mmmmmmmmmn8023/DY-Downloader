@@ -725,29 +725,30 @@ function renderUserCard(user) {
 }
 
 // ==================== 用户主页模式 ====================
-// 翻页后回到标签栏/列表顶部：优先 tabs，隐藏时回页面顶部。
-function scrollUserPageToTop() {
+// 翻页后回到列表内容顶部；用 scroll-margin-top + scrollIntoView，避免手算页面坐标。
+function scrollToContentTop() {
   try {
-    var tabs = document.getElementById('tabs');
-    if (!tabs || tabs.classList.contains('hidden')) {
+    var content = document.getElementById('content');
+    if (!content) {
       window.scrollTo(0, 0);
       return;
     }
     var nav = document.querySelector('.navbar');
     var navH = nav ? nav.getBoundingClientRect().height : 0;
-    var tabsTop = tabs.getBoundingClientRect().top + (window.pageYOffset || window.scrollY || 0);
-    window.scrollTo(0, Math.max(0, tabsTop - navH));
+    content.style.scrollMarginTop = (navH + 8) + 'px';
+    content.scrollIntoView({ block: 'start', behavior: 'auto' });
   } catch (e) {}
 }
 
 // 与 BLBLD 的 loadVideoPage 一致的翻页加载：上一页/页码/下一页/共 N 页
-async function loadUserPage(page) {
+async function loadUserPage(page, trigger) {
   if (!currentUser || !currentUser.sec_uid) return false;
   page = Math.max(1, parseInt(page, 10) || 1);
   if (userTotalPages && page > userTotalPages) return false;
   var secAtReq = String(currentUser.sec_uid);
   var reqId = ++userLoadSeq;
   var content = document.getElementById('content');
+  var scrollTop = _isBottomPager(trigger);
 
   // 命中前端页缓存：直接渲染，不重复请求
   if (userPageCache[page]) {
@@ -761,7 +762,7 @@ async function loadUserPage(page) {
     updateTabCounts();
     renderUserCard(currentUser);
     renderCurrentItems();
-    scrollUserPageToTop();
+    if (scrollTop) scrollToContentTop();
     return true;
   }
 
@@ -798,7 +799,7 @@ async function loadUserPage(page) {
     updateTabCounts();
     renderUserCard(currentUser);
     renderCurrentItems();
-    scrollUserPageToTop();
+    if (scrollTop) scrollToContentTop();
     if (page === 1 && !parsedItems.length) showToast('该作者暂无作品', 'warn');
     return true;
   } catch (e) {

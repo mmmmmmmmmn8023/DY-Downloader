@@ -3145,6 +3145,8 @@ body.cookie-gated{ overflow: hidden; }
   border-color: #fe2c55; background: rgba(254, 44, 85, 0.08); color: #e6edf3;
 }
 
+    #content { scroll-margin-top: 64px; }
+
     /* ===== 统一按压反馈：除图片预览左右箭头（自身用 transform 定位）外 ===== */
     button:not(:disabled):not(.img-preview-nav):active,
     a.btn-direct:active,
