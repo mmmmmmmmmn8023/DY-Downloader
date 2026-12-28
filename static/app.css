@@ -2519,6 +2519,7 @@
         900px 平板竖屏         → 3 列收 2 列
         680px 手机横屏/大手机  → 常用/监控胶囊各 3 列（两行），导航压缩，弹窗改卡片
         400px 小屏手机         → 控件进一步压缩
+        最低支持视口宽度：360px（不再为 <360px 单独适配）
        网格类（.dyn-grid / .video-grid / .self-grid）列数统一，避免各模块不一致。 */
     @media (max-width: 1100px){
       .dyn-grid, .self-grid{ grid-template-columns: repeat(3, 1fr); }
@@ -2584,15 +2585,11 @@
       
     }
     @media (max-width: 365px){
-      /* 窄屏：仍显示「状态点+录播」，但头像/删除/字号收紧一档 */
+      /* 窄屏（含最低支持宽度 360px）：仍显示「状态点+录播」，头像/删除/字号收紧一档 */
       .auto-up-item .au-avatar{ width: 18px; height: 18px; }
       .auto-up-item .au-remove{ width: 16px; height: 16px; margin-right: -2px; }
       .au-live{ font-size: 10px; padding: 1px 2px; gap: 1px; flex-basis: 50%; }
       .au-live .au-live-dot{ width: 6px; height: 6px; }
-    }
-    @media (max-width: 330px){
-      /* 超窄屏：录播按钮只留状态点，避免文字挤压 */
-      .au-live{ font-size: 0; padding: 2px; gap: 0; }
     }
     /* 底部固定的「下载任务」面板会盖住分页/最后一条内容：手机端给页面留出高度，
        展开时限制高度，弹窗打开时直接隐藏（弹窗里看不到它也没用） */
