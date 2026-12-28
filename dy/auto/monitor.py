@@ -799,6 +799,15 @@ class AutoMonitor:
             return {"config": 1 if cfg is not None else 0,
                     "users": len(users) if users is not None else 0}
 
+    def reload_after_db_restore(self):
+        """备份回滚后丢弃内存镜像并重新安排定时检查（不写数据库）。"""
+        with self._lock:
+            self._fail_counts.clear()
+            self._fail_times.clear()
+            self._user_rotation = 0
+            self._recompute_next_under_lock()
+        self._wake()
+
     def check_now(self):
         """启动后台线程执行一轮检查；已有检查在运行时返回 False。"""
         if not self._check_lock.acquire(blocking=False):

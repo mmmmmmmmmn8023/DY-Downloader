@@ -778,34 +778,30 @@ def apply_backup(payload, options=None):
     else:
         applied["config_imported"] = 0
     if options.get("apply_auto", True) and (auto_config is not None or auto_users is not None):
-        try:
-            if AUTO is not None:
-                st = AUTO.import_state(auto_config, auto_users)
-                applied["auto_config_imported"] = 1 if auto_config is not None else 0
-                applied["auto_users_imported"] = int(st.get("users") or 0)
-            else:
-                vals = {}
-                if auto_config is not None:
-                    vals["auto_config"] = auto_config
-                if auto_users is not None:
-                    vals["auto_users"] = auto_users
-                if vals:
-                    db.set_config_values(vals)
-                applied["auto_config_imported"] = 1 if auto_config is not None else 0
-                applied["auto_users_imported"] = len(auto_users or [])
-        except Exception as e:
-            skipped += 1
-            applied["auto_error"] = str(e)[:120]
+        # 失败必须向上抛出，由 apply_backup_atomic 从恢复前快照整体回滚；
+        # 不再吞掉异常返回“部分成功”，否则数据库会停留在半应用状态。
+        if AUTO is not None:
+            st = AUTO.import_state(auto_config, auto_users)
+            applied["auto_config_imported"] = 1 if auto_config is not None else 0
+            applied["auto_users_imported"] = int(st.get("users") or 0)
+        else:
+            vals = {}
+            if auto_config is not None:
+                vals["auto_config"] = auto_config
+            if auto_users is not None:
+                vals["auto_users"] = auto_users
+            if vals:
+                db.set_config_values(vals)
+            applied["auto_config_imported"] = 1 if auto_config is not None else 0
+            applied["auto_users_imported"] = len(auto_users or [])
     if options.get("apply_sync", True) and sync_config is not None:
-        try:
-            if SYNC is not None:
-                SYNC.update_config(sync_config)
-            else:
-                db.save_sync_config(dy_sync.normalize_config(sync_config))
-            applied["sync_config_imported"] = 1
-        except Exception as e:
-            skipped += 1
-            applied["sync_error"] = str(e)[:120]
+        if SYNC is not None:
+            _ur = SYNC.update_config(sync_config)
+            if isinstance(_ur, dict) and _ur.get("ok") is False:
+                raise RuntimeError(_ur.get("error") or "导入同步配置失败")
+        else:
+            db.save_sync_config(dy_sync.normalize_config(sync_config))
+        applied["sync_config_imported"] = 1
     if options.get("apply_authors", True) and authors is not None:
         ar = db.authors_import(authors)
         applied["authors_imported"] = int(ar.get("imported") or 0)
@@ -826,11 +822,13 @@ def apply_backup(payload, options=None):
                 tmp = p + ".tmp"
                 with open(tmp, "w", encoding="utf-8") as f:
                     json.dump(blob, f, ensure_ascii=False, indent=1)
+                os.chmod(tmp, 0o600)
                 os.replace(tmp, p)
                 os.chmod(p, 0o600)
                 cred_n += 1
-            except Exception:
-                skipped += 1
+            except Exception as e:
+                # 凭据只写了一半同样要回滚，不能留下“数据库已回滚、凭据却是新的”状态。
+                raise RuntimeError("导入网盘凭据失败：%s" % str(e)[:160]) from e
         applied["credentials_imported"] = cred_n
 
     if options.get("apply_history", True) and cleaned:
@@ -873,6 +871,125 @@ def _create_restore_snapshot():
         return dst_path
     except Exception as e:
         raise RuntimeError("创建恢复前快照失败：%s" % str(e)[:160])
+
+
+def _credential_backup_paths():
+    d = SYNC.credential_dir() if SYNC is not None else db.DATA_DIR
+    return [os.path.join(d, '.baidu_app.json'),
+            os.path.join(d, '.blblbdy_token.json')]
+
+
+def _snapshot_credential_files():
+    """记录恢复前的网盘凭据文件内容；不存在的文件记为 None，回滚时删掉。"""
+    saved = {}
+    for p in _credential_backup_paths():
+        try:
+            with open(p, 'rb') as f:
+                saved[p] = f.read()
+        except FileNotFoundError:
+            saved[p] = None
+    return saved
+
+
+def _restore_credential_files(saved):
+    errors = []
+    for p, data in (saved or {}).items():
+        try:
+            if data is None:
+                try:
+                    os.remove(p)
+                except FileNotFoundError:
+                    pass
+            else:
+                tmp = p + '.rollback.tmp'
+                with open(tmp, 'wb') as f:
+                    f.write(data)
+                os.chmod(tmp, 0o600)
+                os.replace(tmp, p)
+        except Exception as e:
+            errors.append('%s: %s' % (os.path.basename(p), str(e)[:80]))
+    if errors:
+        raise RuntimeError('；'.join(errors))
+
+
+def _restore_db_from_snapshot(snap_path):
+    """用恢复前快照覆盖当前数据库；失败时保留快照文件供人工恢复。"""
+    if not snap_path or not os.path.isfile(snap_path):
+        raise RuntimeError('恢复前快照不存在')
+    with db._LOCK:
+        src = sqlite3.connect(snap_path)
+        dst = sqlite3.connect(db.DB_PATH)
+        try:
+            src.backup(dst)
+            try:
+                dst.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+            except Exception:
+                pass
+        finally:
+            dst.close()
+            src.close()
+
+
+def _reload_after_db_restore():
+    errors = []
+    if AUTO is not None:
+        try:
+            AUTO.reload_after_db_restore()
+        except Exception as e:
+            errors.append('自动监控状态重载失败：%s' % str(e)[:120])
+    if SYNC is not None:
+        try:
+            SYNC.reload_after_db_restore()
+        except Exception as e:
+            errors.append('同步状态重载失败：%s' % str(e)[:120])
+    try:
+        dy_webclient.clear_self_cache()
+        dy_account.clear_account_cache()
+    except Exception as e:
+        errors.append('账号缓存清理失败：%s' % str(e)[:120])
+    if errors:
+        raise RuntimeError('；'.join(errors))
+
+
+def apply_backup_atomic(payload, options=None, snapshot_path=None):
+    """应用备份；任何一步失败都从恢复前快照整体回滚（数据库 + 网盘凭据）。"""
+    opts = dict(options or {})
+    snap = snapshot_path or _create_restore_snapshot()
+    creds = None
+    if opts.get('apply_credentials', True):
+        try:
+            creds = _snapshot_credential_files()
+        except Exception as e:
+            raise RuntimeError('保存恢复前网盘凭据失败：%s' % str(e)[:160])
+    try:
+        return apply_backup(payload, opts)
+    except Exception as e:
+        is_validation = isinstance(e, ValueError)
+        rollback_errors = []
+        if creds is not None:
+            try:
+                _restore_credential_files(creds)
+            except Exception as re:
+                rollback_errors.append('凭据回滚失败：%s' % str(re)[:160])
+        db_restored = False
+        try:
+            _restore_db_from_snapshot(snap)
+            db_restored = True
+        except Exception as re:
+            rollback_errors.append('数据库回滚失败：%s' % str(re)[:160])
+        if db_restored:
+            try:
+                _reload_after_db_restore()
+            except Exception as re:
+                rollback_errors.append(str(re)[:200])
+        if rollback_errors:
+            raise RuntimeError('应用备份失败（%s），回滚不完整（%s），快照：%s' % (
+                str(e)[:160], '；'.join(rollback_errors), snap)) from e
+        if is_validation:
+            # 即使格式校验错误也先回滚（防止未来新增写入后抛 ValueError）；
+            # 回滚成功后仍按原样返回 400，不改变接口语义。
+            raise
+        raise RuntimeError('应用备份失败，已回滚到恢复前状态：%s' % str(e)[:200]) from e
 
 
 def change_password_patch(raw, data):
@@ -1233,16 +1350,15 @@ def api_backup_export(h, data):
 
 
 def api_backup_import(h, data):
-    try:
-        _create_restore_snapshot()
-    except Exception as e:
-        h._error(str(e)[:200], 500)
-        return
     before = db.get_raw_config()
     try:
-        result = apply_backup(data)
+        result = apply_backup_atomic(data)
     except ValueError as e:
         h._error(str(e), 400)
+        return
+    except Exception as e:
+        _logger.exception("导入备份失败：%s", str(e)[:160])
+        h._error(str(e)[:300] or "导入备份失败", 500)
         return
     after = db.get_raw_config()
     out = {"ok": True, **result}
@@ -1723,14 +1839,14 @@ def api_sync_restore_backup(h, data):
         payload = res.get("payload") or {}
         snap = _create_restore_snapshot()
         before = db.get_raw_config()
-        out = apply_backup(payload, {
+        out = apply_backup_atomic(payload, {
             "apply_config": True,
             "apply_auto": True,
             "apply_sync": True,
             "apply_authors": True,
             "apply_credentials": False,
             "apply_history": True,
-        })
+        }, snapshot_path=snap)
         after = db.get_raw_config()
         if not after.get("live_record_enabled"):
             try:
@@ -1780,7 +1896,7 @@ def api_sync_restore_backup(h, data):
         h._error(str(e)[:200], 400)
     except Exception as e:
         _logger.exception("从网盘恢复备份失败：%s", str(e)[:120])
-        h._json({"ok": False, "error": "恢复备份失败，详情见服务端日志"}, 500)
+        h._json({"ok": False, "error": str(e)[:300] or "恢复备份失败，详情见服务端日志"}, 500)
 
 
 def api_sync_auth_code(h, data):

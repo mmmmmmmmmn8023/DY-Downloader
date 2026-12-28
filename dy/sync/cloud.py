@@ -63,6 +63,22 @@ def _as_bool(value):
             return True
     return bool(value)
 
+def _is_auth_error(exc):
+    """百度授权失效（token 过期/被拒/刷新失败）：调用方应中止整轮同步。"""
+    if _blblbdy is not None:
+        try:
+            if isinstance(exc, _blblbdy.AuthError):
+                return True
+        except Exception:
+            pass
+    msg = str(exc or "")
+    low = msg.lower()
+    if "请重新授权" in msg or "重新走设备码授权" in msg:
+        return True
+    if "access_token" in low and any(k in msg for k in ("失效", "过期", "无效")):
+        return True
+    return bool(re.search(r"errno\s*[=:]\s*(?:110|111)\b", msg))
+
 
 # 页面里展示/校验用的常量
 APPS_ROOT = "/apps/blblbdy"  # 默认应用目录（沿用已有百度应用；可用 app_dir_name 覆盖）
@@ -102,6 +118,7 @@ _INTERNAL_CONFIG_KEYS = frozenset({
     "meta_backup_last_file", "meta_backup_last_hash", "meta_backup_last_size",
 })
 _META_BACKUP_RETRY_SECONDS = 1800
+_META_BACKUP_MAX_BYTES = 20 * 1024 * 1024   # 与下载恢复上限一致，超过则拒绝覆盖远端 latest
 _META_BACKUP_FILE_NAME = "dydl-backup-latest.json"
 _META_BACKUP_KEEP = 5
 _META_BACKUP_ARCHIVE_RE = re.compile(r"^dydl-backup-\d{8}-\d{6}(?:-\d+)?\.json$")
@@ -778,7 +795,7 @@ class CloudSync:
             cli = self._client(cfg)
             if cli is None:
                 raise RuntimeError("同步引擎不可用")
-            raw = cli.download_bytes(remote_abs, max_bytes=20 * 1024 * 1024)
+            raw = cli.download_bytes(remote_abs, max_bytes=_META_BACKUP_MAX_BYTES)
             try:
                 payload = json.loads(raw.decode("utf-8"))
             except Exception:
@@ -811,6 +828,9 @@ class CloudSync:
         try:
             payload = self._build_meta_backup(include_history)
             raw = (json.dumps(payload, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
+            if len(raw) > _META_BACKUP_MAX_BYTES:
+                raise RuntimeError("备份数据超过 %dMB 上限（%.1fMB），请关闭“备份包含下载记录”或精简历史后重试"
+                                   % (_META_BACKUP_MAX_BYTES // (1024 * 1024), len(raw) / 1048576.0))
             # exported_at 每次构建都变；摘要剔除它，内容未变时才能正确跳过上传。
             _hash_payload = dict(payload)
             _hash_payload.pop("exported_at", None)
@@ -818,11 +838,21 @@ class CloudSync:
             digest = hashlib.sha256(_hash_raw).hexdigest()
             if (not force_upload and digest == str(cfg.get("meta_backup_last_hash") or "")
                     and cfg.get("meta_backup_last_ts")):
-                self._save_meta_state(meta_backup_last_ts=now, meta_backup_last_try_ts=now,
-                                      meta_backup_last_error="")
-                return {"ok": True, "skipped": True, "ts": now, "file": remote_abs,
-                        "size": len(raw),
-                        "history_count": len(payload.get("history") or [])}
+                # 内容没变才跳过上传；但要先确认远端 latest 还在。
+                # 用户可能在网盘里删掉备份，若只信本地 hash 会永远不再上传。
+                _still = False
+                try:
+                    _cli = self._client(cfg)
+                    _still = bool(_cli is not None and _cli.exists(remote_abs))
+                except Exception as e:
+                    self._log("warn", "检查远端最新备份是否存在失败：%s" % str(e)[:160])
+                if _still:
+                    self._save_meta_state(meta_backup_last_ts=now, meta_backup_last_try_ts=now,
+                                          meta_backup_last_error="")
+                    return {"ok": True, "skipped": True, "ts": now, "file": remote_abs,
+                            "size": len(raw),
+                            "history_count": len(payload.get("history") or [])}
+                self._log("info", "远端最新备份不存在或无法确认，重新上传")
             tmp_dir = os.path.join(self.credential_dir(), ".cache", "meta_backup")
             os.makedirs(tmp_dir, exist_ok=True)
             tmp_path = os.path.join(tmp_dir, _META_BACKUP_FILE_NAME)
@@ -913,13 +943,13 @@ class CloudSync:
             self._wake.wait(interval)
             if self._stop.is_set():
                 break
-            # 若上一轮仍在跑，别清掉 wake：那是上传期间新下载文件发来的通知，
-            # 清掉会让它白等一个 interval（竞态吞噬唤醒）。
+            # 在同一把锁内完成 busy 检查、清 wake、取 force：
+            # 否则检查完 busy 到 clear 之间 kick() 设置的唤醒会被清掉，白等一个 interval。
+            # 若上一轮仍在跑，保留 wake（上传期间新下载的通知），下一轮立即再扫。
             with self._lock:
                 if self._busy:
                     continue
-            self._wake.clear()
-            with self._lock:
+                self._wake.clear()
                 force = self._force_scan
                 self._force_scan = False
             try:
@@ -964,6 +994,7 @@ class CloudSync:
             self._busy = True
         stat = {"ts": int(time.time()), "found": 0, "uploaded": 0,
                 "failed": 0, "skipped": 0, "error": ""}
+        processed = 0   # 本轮已处理（上传/跳过/失败）的文件数，用于进度条
         try:
             cfg = self._load()
             if not cfg.get("enabled") and not force:
@@ -1046,7 +1077,7 @@ class CloudSync:
                     break
                 # 实时进度：前端据此显示「同步中 3/9 · 文件名」
                 todo_len = len(_todo_slice)
-                self._progress = {"done": stat["uploaded"] + stat["failed"],
+                self._progress = {"done": processed,
                                   "total": todo_len,
                                   "name": os.path.basename(path)[:60], "err": ""}
                 try:
@@ -1060,12 +1091,15 @@ class CloudSync:
                 except RuntimeError as e:
                     # 凭据在扫描途中失效：立即中止本轮，不再逐个文件重复失败。
                     msg = str(e) or "上传异常"
-                    if "重新授权" in msg:
+                    if _is_auth_error(e) or "重新授权" in msg:
+                        if "重新授权" not in msg:
+                            msg = ("授权已失效，请重新授权：" + msg)[:260]
                         stat["error"] = msg
                         self._log("error", f"同步中止：{msg}")
                         break
                     stat["failed"] += 1
                     self._log("warn", f"上传失败：{msg}")
+                processed += 1
 
             # 按「保留天数」清理已上传的本地文件（delete_local=true 且天数>0 时才做）
             try:
@@ -1080,10 +1114,11 @@ class CloudSync:
                 self._log("warn", "清理孤儿同步记录失败：%s" % str(e)[:200])
 
             # 设置与下载记录备份：按间隔/内容变化自动上传，不受下载文件数量影响
-            try:
-                self._maybe_backup_meta(cfg)
-            except Exception as e:
-                self._log("warn", "设置备份检查失败：%s" % str(e)[:160])
+            if not _is_auth_error(stat.get("error") or ""):
+                try:
+                    self._maybe_backup_meta(cfg)
+                except Exception as e:
+                    self._log("warn", "设置备份检查失败：%s" % str(e)[:160])
 
         except Exception as e:
             stat["error"] = str(e)[:300]
@@ -1093,7 +1128,7 @@ class CloudSync:
                 self._busy = False
                 self._last = stat
                 # 本轮结束：保留最终计数，name 清空；err 留上一轮的错误供指示器显示
-                self._progress = {"done": stat["uploaded"] + stat["failed"],
+                self._progress = {"done": processed,
                                   "total": stat["found"],
                                   "name": "", "err": stat.get("error") or ""}
 
@@ -1192,6 +1227,8 @@ class CloudSync:
                             self._log("info", f"远端已存在同名文件，跳过 {rel}（保留云端旧版本）")
                             return "skipped"
                 except Exception as e:
+                    if _is_auth_error(e):
+                        raise
                     # 列目录失败不能误判为不存在；退回正常覆盖上传，避免本次同步直接失败。
                     self._log("warn", f"检查远端同名文件失败，按覆盖上传：{str(e)[:160]}")
             # 拿重负载闸门后再真正上传（含 MD5 计算 + 网络传输）。
@@ -1226,6 +1263,11 @@ class CloudSync:
                     self._try_delete_local(cfg, [root], path, st, rel)
             return True
         except Exception as e:
+            if _is_auth_error(e):
+                # 授权失效不是单个文件的问题：保留 pending 记录，中止整轮，
+                # 避免把同一失效错误给几百个文件逐个记失败。
+                self._log("error", f"上传因授权失效中止 {rel}：{str(e)[:200]}")
+                raise
             msg = str(e)[:300]
             self._db.sync_upsert(path, st.st_size, st.st_mtime, "failed",
                                  remote_file, msg, attempts)
@@ -1493,6 +1535,8 @@ class CloudSync:
             cli.mkdir(cli.app_root.rstrip("/") + "/" + (remote_dir or "").strip("/"))
             return True
         except Exception as e:
+            if _is_auth_error(e):
+                raise
             self._log("warn", f"mkdir {remote_dir} 失败：{e}")
             return False
 
@@ -1507,7 +1551,14 @@ class CloudSync:
             return False, (self._client_block_reason() or "同步客户端不可用，无法上传")
 
         def _progress(done, total, name):
-            self._progress = {"done": done, "total": total, "name": name, "err": ""}
+            # 前端的 done/total 是「文件数」；单文件字节进度放到 bytes_* 里，
+            # 不能覆盖成字节数，否则指示器会显示成 1048576/5000000。
+            cur = dict(self._progress or {})
+            cur["name"] = name
+            cur["bytes_done"] = done
+            cur["bytes_total"] = total
+            cur["err"] = ""
+            self._progress = cur
 
         # 续传状态文件：按远端路径固定命名放在 data/.cache/upload_resume/，
         # 进程重启/网络失败后同一文件可跳过已传分片（uploadid 失效时自动回退全新上传）。
@@ -1525,6 +1576,8 @@ class CloudSync:
                        on_progress=_progress, resume_path=resume_path)
             return True, ""
         except Exception as e:
+            if _is_auth_error(e):
+                raise
             return False, str(e)[:300] or "上传失败"
 
     # ---------------------------- 授权 ----------------------------
@@ -1562,6 +1615,12 @@ class CloudSync:
                 self._progress["err"] = ""
         self.kick()
         return {"ok": True, "message": "授权成功，已保存凭据"}
+
+    def reload_after_db_restore(self):
+        """备份回滚后丢弃旧账号客户端缓存和待删除重试，避免按临时状态删本地文件。"""
+        with self._lock:
+            self._client_cache = (None, None)
+            self._delete_retry.clear()
 
     def reset_auth(self):
         """取消百度网盘授权（删除本地 token 文件），用于更换账号。"""
