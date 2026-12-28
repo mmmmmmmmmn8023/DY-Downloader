@@ -253,16 +253,25 @@ def normalize_config(cfg):
         out["upload_window"] = ""
     if out.get("on_dup") not in ("skip", "overwrite"):
         out["on_dup"] = DEFAULT_CONFIG["on_dup"]
+    # 应用目录名先归一化：只允许单层目录名，拒绝 .. 越界；再用实际 app 名剥 remote_dir 前缀，
+    # 不能固定剥 /apps/blblbdy（自定义 app 名时会把 /apps/foo 残留成 /apps/foo/apps/foo）。
+    ad = str(out.get("app_dir_name") or "").strip().strip("/")
+    _ad0 = ad.split("/")[0] if ad else ""
+    if _ad0 in (".", "..") or any(ord(c) < 32 for c in _ad0):
+        _ad0 = ""
+    out["app_dir_name"] = _ad0 or DEFAULT_CONFIG["app_dir_name"]
     sm = out.get("remote_dir")
     sm = str(sm or "").strip().strip("/")
-    if sm.lower().startswith(APPS_ROOT.strip("/")):
-        sm = sm[len(APPS_ROOT.strip("/")):].strip("/")
+    if any(p in (".", "..") for p in sm.split("/")):
+        sm = ""
+    _prefix = "apps/" + str(out["app_dir_name"]).lower()
+    if sm.lower() == _prefix:
+        sm = ""
+    elif sm.lower().startswith(_prefix + "/"):
+        sm = sm[len(_prefix) + 1:].strip("/")
     out["remote_dir"] = sm or REMOTE_DEFAULT
     out["exclude_suffixes"] = [str(x).strip().lower() for x in (out.get("exclude_suffixes") or [])
                                if str(x).strip()]
-    # 应用目录名：只允许单层目录名，避免拼出 /apps/a/b 这种非法路径
-    ad = str(out.get("app_dir_name") or "").strip().strip("/")
-    out["app_dir_name"] = (ad.split("/")[0] if ad else "") or DEFAULT_CONFIG["app_dir_name"]
     return out
 
 
@@ -273,7 +282,7 @@ def _unique_roots(roots):
         if not r:
             continue
         try:
-            p = os.path.abspath(os.path.expanduser(str(r)))
+            p = os.path.realpath(os.path.abspath(os.path.expanduser(str(r))))
         except Exception:
             continue
         if os.path.isdir(p):
