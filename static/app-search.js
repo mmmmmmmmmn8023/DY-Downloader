@@ -223,44 +223,50 @@ function renderCurrentItems() {
     updateSelectedCount();
     return;
   }
-  var topPager = _userPaginationHtml('userPageInputTop');
-  var bottomPager = _userPaginationHtml('userPageInput');
+  var topPager = _userPaginationHtml('userPageInputTop', 'top');
+  var bottomPager = _userPaginationHtml('userPageInput', 'bottom');
   box.innerHTML = banner + topPager + '<div class="dyn-grid">' + items.map(itemCard).join('') + '</div>' + bottomPager;
   updateSelectedCount();
 }
 
 // 用户主页模式：与 BLBLD 作者页 renderDynPagination 一致的紧凑翻页控件
 // （« 首页 / ‹ 上一页 / 页码信息 / 页码输入 + 跳转 / 下一页 ›，上下各一份）
-function renderUserPagination(current, total, inputId) {
+function renderUserPagination(current, total, inputId, position) {
   inputId = inputId || 'userPageInput';
+  var pagerPos = position === 'top' ? 'top' : 'bottom';
   var hasMore = !!(typeof userHasMore !== 'undefined' && userHasMore);
   var infoClass = hasMore ? 'page-info' : 'page-info all-loaded';
-  var html = '<div class="pagination compact">';
-  html += '<button class="page-btn" onclick="loadUserPage(1)" ' + (current <= 1 ? 'disabled' : '') + '>« 首页</button>';
-  html += '<button class="page-btn" onclick="loadUserPage(' + (current - 1) + ')" ' + (current <= 1 ? 'disabled' : '') + '>‹ 上一页</button>';
+  var html = '<div class="pagination compact" data-pager-position="' + pagerPos + '">';
+  html += '<button class="page-btn" onclick="loadUserPage(1, this)" ' + (current <= 1 ? 'disabled' : '') + '>« 首页</button>';
+  html += '<button class="page-btn" onclick="loadUserPage(' + (current - 1) + ', this)" ' + (current <= 1 ? 'disabled' : '') + '>‹ 上一页</button>';
   html += '<span class="' + infoClass + '">第 ' + current + ' 页</span>';
-  html += '<input type="number" class="page-input" id="' + inputId + '" min="1" max="' + total + '" placeholder="页" onkeydown="if(event.key===\'Enter\')jumpUserPage(\'' + inputId + '\')" />';
-  html += '<button class="page-btn" onclick="jumpUserPage(\'' + inputId + '\')">跳转</button>';
-  html += '<button class="page-btn" onclick="loadUserPage(' + (current + 1) + ')" ' + (current >= total ? 'disabled' : '') + '>下一页 ›</button>';
+  html += '<input type="number" class="page-input" id="' + inputId + '" min="1" max="' + total + '" placeholder="页" onkeydown="if(event.key===\'Enter\')jumpUserPage(\'' + inputId + '\', this)" />';
+  html += '<button class="page-btn" onclick="jumpUserPage(\'' + inputId + '\', this)">跳转</button>';
+  html += '<button class="page-btn" onclick="loadUserPage(' + (current + 1) + ', this)" ' + (current >= total ? 'disabled' : '') + '>下一页 ›</button>';
   html += '</div>';
   return html;
 }
 
-function jumpUserPage(inputId) {
+function _isBottomPager(trigger) {
+  var pager = trigger && trigger.closest ? trigger.closest('.pagination') : null;
+  return !!(pager && pager.dataset.pagerPosition === 'bottom');
+}
+
+function jumpUserPage(inputId, trigger) {
   inputId = inputId || 'userPageInput';
   var input = document.getElementById(inputId);
   if (!input) return;
   var p = parseInt(input.value, 10);
   if (isNaN(p) || p < 1) return;
   if (typeof userTotalPages !== 'undefined' && userTotalPages > 0 && p > userTotalPages) p = userTotalPages;
-  loadUserPage(p);
+  loadUserPage(p, trigger);
 }
 
-function _userPaginationHtml(inputId) {
+function _userPaginationHtml(inputId, position) {
   if (typeof userMode === 'undefined' || !userMode) return '';
   if (typeof userPage === 'undefined' || typeof userTotalPages === 'undefined') return '';
   if (userTotalPages <= 1) return '';
-  return renderUserPagination(userPage, userTotalPages, inputId);
+  return renderUserPagination(userPage, userTotalPages, inputId, position);
 }
 
 function selectableVisibleItems() {
