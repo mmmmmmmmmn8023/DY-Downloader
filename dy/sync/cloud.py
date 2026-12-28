@@ -214,22 +214,34 @@ def normalize_config(cfg):
         out["interval_seconds"] = max(_MIN_INTERVAL, int(out.get("interval_seconds") or 60))
     except Exception:
         out["interval_seconds"] = DEFAULT_CONFIG["interval_seconds"]
-    try:
-        out["settle_seconds"] = max(0, int(out.get("settle_seconds") or 0))
-    except Exception:
+    _sv = out.get("settle_seconds")
+    if _sv is None or (isinstance(_sv, str) and not _sv.strip()):
         out["settle_seconds"] = DEFAULT_CONFIG["settle_seconds"]
+    else:
+        try:
+            out["settle_seconds"] = max(0, min(3600, int(_sv)))
+        except Exception:
+            out["settle_seconds"] = DEFAULT_CONFIG["settle_seconds"]
     try:
         out["upload_timeout"] = max(60, min(_MAX_UPLOAD_TIMEOUT, int(out.get("upload_timeout") or 600)))
     except Exception:
         out["upload_timeout"] = DEFAULT_CONFIG["upload_timeout"]
-    try:
-        out["local_retention_hours"] = max(0, min(_MAX_RETENTION_HOURS, int(out.get("local_retention_hours") or 0)))
-    except Exception:
+    _lv = out.get("local_retention_hours")
+    if _lv is None or (isinstance(_lv, str) and not _lv.strip()):
         out["local_retention_hours"] = DEFAULT_CONFIG["local_retention_hours"]
-    try:
-        out["record_retention_hours"] = max(0, min(_MAX_RETENTION_HOURS, int(out.get("record_retention_hours") or 0)))
-    except Exception:
+    else:
+        try:
+            out["local_retention_hours"] = max(0, min(_MAX_RETENTION_HOURS, int(_lv)))
+        except Exception:
+            out["local_retention_hours"] = DEFAULT_CONFIG["local_retention_hours"]
+    _rv = out.get("record_retention_hours")
+    if _rv is None or (isinstance(_rv, str) and not _rv.strip()):
         out["record_retention_hours"] = DEFAULT_CONFIG["record_retention_hours"]
+    else:
+        try:
+            out["record_retention_hours"] = max(0, min(_MAX_RETENTION_HOURS, int(_rv)))
+        except Exception:
+            out["record_retention_hours"] = DEFAULT_CONFIG["record_retention_hours"]
     try:
         out["upload_speed_limit"] = max(0, min(_MAX_SPEED_LIMIT, int(out.get("upload_speed_limit") or 0)))
     except Exception:
@@ -355,7 +367,7 @@ class CloudSync:
 
     def _save(self, cfg):
         with self._lock:
-            db.save_sync_config(cfg or {})
+            return bool(db.save_sync_config(cfg or {}))
 
     def config(self):
         return self._load()
@@ -371,11 +383,23 @@ class CloudSync:
     def _update_config_locked(self, patch):
         """假设调用方已持有 self._lock。"""
         cfg = self._load()
+        old_target = (str(cfg.get("remote_dir") or REMOTE_DEFAULT).strip("/"),
+                      self.app_dir_name(cfg))
         for k, v in (patch or {}).items():
             if k in DEFAULT_CONFIG and k not in _INTERNAL_CONFIG_KEYS and v is not None:
                 cfg[k] = v
         cfg = normalize_config(cfg)
-        self._save(cfg)
+        if not self._save(cfg):
+            return {"ok": False, "error": "保存网盘同步设置失败：数据库写入异常"}
+        new_target = (str(cfg.get("remote_dir") or REMOTE_DEFAULT).strip("/"),
+                      self.app_dir_name(cfg))
+        # 远端目标变了：旧 done 记录不能再被当成“已同步到当前目标”，
+        # 否则 skip 判断会跳过上传，delete_local 还可能按旧目标删本地文件。
+        if new_target != old_target:
+            try:
+                self._db.sync_delete_paths(self._db.sync_all_paths())
+            except Exception as e:
+                self._log("warn", "重置旧同步记录失败：%s" % str(e)[:160])
         if cfg.get("enabled"):
             self.kick()
         return {"ok": True, "config": self._public_config(cfg)}
@@ -648,12 +672,11 @@ class CloudSync:
     def _build_meta_backup(self, include_history=True):
         """构建与「备份导出」同格式的 JSON，可直接用备份导入恢复。"""
         if callable(self._backup_builder):
-            try:
-                payload = self._backup_builder(bool(include_history))
-                if isinstance(payload, dict):
-                    return payload
-            except Exception as e:
-                self._log("warn", "生成设置备份内容失败：%s" % str(e)[:160])
+            # 构建失败必须中止备份；以前会回落成空 payload 并覆盖云端 latest。
+            payload = self._backup_builder(bool(include_history))
+            if not isinstance(payload, dict):
+                raise RuntimeError("备份构建返回格式异常")
+            return payload
         out = {"app": "Douyin-Downloader", "version": 1,
                "exported_at": int(time.time()), "config": {}}
         if include_history:
@@ -779,7 +802,11 @@ class CloudSync:
         try:
             payload = self._build_meta_backup(include_history)
             raw = (json.dumps(payload, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
-            digest = hashlib.sha256(raw).hexdigest()
+            # exported_at 每次构建都变；摘要剔除它，内容未变时才能正确跳过上传。
+            _hash_payload = dict(payload)
+            _hash_payload.pop("exported_at", None)
+            _hash_raw = (json.dumps(_hash_payload, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
+            digest = hashlib.sha256(_hash_raw).hexdigest()
             if (not force_upload and digest == str(cfg.get("meta_backup_last_hash") or "")
                     and cfg.get("meta_backup_last_ts")):
                 self._save_meta_state(meta_backup_last_ts=now, meta_backup_last_try_ts=now,
@@ -980,7 +1007,9 @@ class CloudSync:
             todo = []
             for root, path, st in candidates:
                 state = states.get(path) or {}
-                if (state.get("status") == "done"
+                _rel, _expected_remote = self._remote_rel(cfg, root, path)
+                if (state.get("status") in ("done", "skipped")
+                        and str(state.get("remote") or "") == _expected_remote
                         and int(state.get("size") or -1) == st.st_size
                         and abs(float(state.get("mtime") or 0) - st.st_mtime) < 1.0):
                     stat["skipped"] += 1
@@ -996,6 +1025,7 @@ class CloudSync:
             _todo_slice = todo[:_MAX_UPLOADS_PER_SCAN]
             # 同一轮扫描内，同一远端目录只确认/创建一次（否则每个文件都做一次远端 mkdir 检查）
             ensured_dirs = set()
+            remote_list_cache = {}
             for _idx, (root, path, st, state) in enumerate(_todo_slice):
                 if self._stop.is_set():
                     break
@@ -1011,7 +1041,10 @@ class CloudSync:
                                   "total": todo_len,
                                   "name": os.path.basename(path)[:60], "err": ""}
                 try:
-                    if self._upload_one(cfg, root, path, st, state, ensured_dirs):
+                    _ur = self._upload_one(cfg, root, path, st, state, ensured_dirs, remote_list_cache)
+                    if _ur == "skipped":
+                        stat["skipped"] = int(stat.get("skipped") or 0) + 1
+                    elif _ur:
                         stat["uploaded"] += 1
                     else:
                         stat["failed"] += 1
@@ -1113,11 +1146,14 @@ class CloudSync:
                     continue
                 yield path, st
 
-    def _upload_one(self, cfg, root, path, st, state, ensured_dirs=None):
-        prev_state = dict(state or {})  # 调用方传入的旧状态（写 pending 之前），用于判断内容是否变化
+    def _remote_rel(self, cfg, root, path):
         rel = os.path.relpath(path, root).replace(os.sep, "/")
         remote_dir = (cfg.get("remote_dir") or REMOTE_DEFAULT).strip("/")
-        remote_file = sanitize_remote_rel(f"{remote_dir}/{rel}")
+        return rel, sanitize_remote_rel(f"{remote_dir}/{rel}")
+
+    def _upload_one(self, cfg, root, path, st, state, ensured_dirs=None, remote_list_cache=None):
+        prev_state = dict(state or {})  # 调用方传入的旧状态（写 pending 之前），用于判断内容是否变化
+        rel, remote_file = self._remote_rel(cfg, root, path)
         attempts = int(state.get("attempts") or 0) + 1
         self._db.sync_upsert(path, st.st_size, st.st_mtime, "pending",
                              remote_file, "", attempts)
@@ -1128,6 +1164,27 @@ class CloudSync:
                     raise RuntimeError("创建远端目录失败")
                 if ensured_dirs is not None:
                     ensured_dirs.add(_rdir)
+            # on_dup=skip：远端已有同名文件时保留云端旧版本，不覆盖；
+            # 状态记为 skipped（不进入 done 清理，所以本地文件也不会被 delete_local 删掉）。
+            if str(cfg.get("on_dup") or "") == "skip":
+                try:
+                    cli = self._client(cfg)
+                    if cli is not None:
+                        _dir_abs = cli.app_root.rstrip("/") + ("/" + _rdir.strip("/") if _rdir else "")
+                        _names = None if remote_list_cache is None else remote_list_cache.get(_dir_abs)
+                        if _names is None:
+                            _names = {str(e.get("server_filename") or "") for e in cli.list_all(_dir_abs)
+                                      if isinstance(e, dict) and not e.get("isdir")}
+                            if remote_list_cache is not None:
+                                remote_list_cache[_dir_abs] = _names
+                        if os.path.basename(remote_file) in _names:
+                            self._db.sync_upsert(path, st.st_size, st.st_mtime, "skipped",
+                                                 remote_file, "同名文件已跳过（保留云端旧版本）", 0)
+                            self._log("info", f"远端已存在同名文件，跳过 {rel}（保留云端旧版本）")
+                            return "skipped"
+                except Exception as e:
+                    # 列目录失败不能误判为不存在；退回正常覆盖上传，避免本次同步直接失败。
+                    self._log("warn", f"检查远端同名文件失败，按覆盖上传：{str(e)[:160]}")
             # 拿重负载闸门后再真正上传（含 MD5 计算 + 网络传输）。
             # 与下载任务共享额度：下载在跑时上传会让行，反之亦然。
             _heavy = None
@@ -1514,5 +1571,11 @@ class CloudSync:
             cli._token = None
             cli._token_loaded = True
         self._client_cache = (None, None)   # 让下次重新读 token
+        try:
+            # 换账号/重新授权后旧完成的远端路径可能不再属于当前账号，清掉 done 记录，
+            # 避免误跳过上传或被 delete_local 当成已同步文件清理。
+            self._db.sync_delete_paths(self._db.sync_all_paths())
+        except Exception as e:
+            self._log("warn", "清理旧同步记录失败：%s" % str(e)[:160])
         self._log("info", "已取消百度网盘授权" + ("（凭据已删除）" if removed else "（原本就未授权）"))
         return {"ok": True, "removed": removed}

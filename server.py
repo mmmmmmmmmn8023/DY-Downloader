@@ -457,7 +457,7 @@ def _backup_config(cfg=None):
         "live_qn": int(cfg.get("live_qn") or 10000),
         "live_segment_minutes": int(cfg.get("live_segment_minutes") or 0),
         "live_reconnect_delay": int(cfg.get("live_reconnect_delay") or 30),
-        "live_max_retry": int(cfg.get("live_max_retry") or 10),
+        "live_max_retry": 10 if cfg.get("live_max_retry") is None else int(cfg.get("live_max_retry")),
     }
     login_password = str(cfg.get("login_password") or "")
     if login_password:
@@ -620,7 +620,7 @@ def _validate_backup_config_item(key, value):
         except Exception:
             return False, None
         if key == "live_qn":
-            if v not in (10000, 400, 250, 150):
+            if v not in (30000, 20000, 10000, 400, 250, 150, 80):
                 return False, None
         elif key == "live_segment_minutes":
             if v < 0 or v > 360:
@@ -871,8 +871,8 @@ def _create_restore_snapshot():
             except OSError:
                 pass
         return dst_path
-    except Exception:
-        return ""
+    except Exception as e:
+        raise RuntimeError("创建恢复前快照失败：%s" % str(e)[:160])
 
 
 def change_password_patch(raw, data):
@@ -1233,6 +1233,11 @@ def api_backup_export(h, data):
 
 
 def api_backup_import(h, data):
+    try:
+        _create_restore_snapshot()
+    except Exception as e:
+        h._error(str(e)[:200], 500)
+        return
     before = db.get_raw_config()
     try:
         result = apply_backup(data)
@@ -1430,7 +1435,11 @@ def api_user_resolve(h, data):
     if not text:
         h._error("请输入用户主页链接或 sec_uid", 400)
         return
-    sec = dy_user.parse_user_input(text)
+    try:
+        _proxy = str(db.get_config().get("proxy") or "").strip()
+    except Exception:
+        _proxy = ""
+    sec = dy_user.parse_user_input(text, proxy=_proxy)
     if not sec:
         h._error("无法识别用户主页链接", 400)
         return
@@ -1557,12 +1566,19 @@ def api_auto_users(h, data):
     except RuntimeError as e:
         h._error(str(e), 500)
         return
-    if action == "live_record" and data.get("enabled") is not False:
-        try:
-            if db.get_config().get("live_record_enabled"):
-                threading.Thread(target=_poll_live_auto, daemon=True).start()
-        except Exception:
-            pass
+    if action == "live_record":
+        if enabled_val is False:
+            try:
+                if LIVE is not None:
+                    LIVE.stop_by_auto_uid(sec)
+            except Exception as e:
+                _logger.exception("关闭录播开关后停止会话失败：%s", str(e)[:120])
+        else:
+            try:
+                if db.get_config().get("live_record_enabled"):
+                    threading.Thread(target=_poll_live_auto, daemon=True).start()
+            except Exception:
+                pass
     h._json({"ok": True, "users": users})
 
 
@@ -1946,6 +1962,9 @@ def _avatar_cache_get(key):
         st = os.stat(p)
         if time.time() - st.st_mtime > _AVATAR_CACHE_TTL:
             os.remove(p)
+            if _AVATAR_CACHE_BYTES is not None:
+                with _AVATAR_CACHE_LOCK:
+                    _AVATAR_CACHE_BYTES = max(0, _AVATAR_CACHE_BYTES - st.st_size)
             return None
         os.utime(p, None)
         with open(p, "rb") as f:
@@ -1960,6 +1979,10 @@ def _avatar_cache_put(key, data):
     with _AVATAR_CACHE_LOCK:
         try:
             os.makedirs(os.path.dirname(p), exist_ok=True)
+            try:
+                old_size = os.path.getsize(p)
+            except OSError:
+                old_size = 0
             tmp = p + ".%d.tmp" % threading.get_ident()
             with open(tmp, "wb") as f:
                 f.write(data)
@@ -1974,7 +1997,7 @@ def _avatar_cache_put(key, data):
                             pass
                 _AVATAR_CACHE_BYTES = n
             else:
-                _AVATAR_CACHE_BYTES += len(data)
+                _AVATAR_CACHE_BYTES = max(0, _AVATAR_CACHE_BYTES + len(data) - old_size)
             if _AVATAR_CACHE_BYTES > _AVATAR_CACHE_MAX_BYTES:
                 files = []
                 for dp, _dn, fns in os.walk(_avatar_cache_dir()):
@@ -2029,7 +2052,7 @@ def _avatar_convert(data, ct, width):
 def api_thumbnail(h, params):
     """受限缩略图代理：域名白名单 + 图片校验 + 8MB 上限 + 并发 1。
 
-    仅 `avatar=1` 的头像类请求使用服务端小缓存（30MB LRU / 30 天 / WebP）；
+    仅 `avatar=1` 的头像类请求使用服务端小缓存（30MB LRU / 7 天 / WebP）；
     封面、多图、预览等非头像请求不落服务端缓存。
     """
     url = str((params.get("url") or [""])[0] or "").strip()

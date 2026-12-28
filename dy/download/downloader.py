@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
-"""下载任务管理与媒体下载（流式 .part、取消、重试、图文并图）。"""
+"""下载任务管理与媒体下载（流式 .part、取消、重试、图文逐张下载）。"""
 from __future__ import annotations
 
+import errno
 import os
 import shutil
 import threading
@@ -20,6 +21,17 @@ DATA_DIR = os.path.abspath(os.environ.get("DY_DATA_DIR") or os.path.join(BASE_DI
 DOWNLOAD_DIR = os.path.abspath(os.environ.get("DY_DOWNLOAD_DIR") or os.path.join(BASE_DIR, "downloads"))
 MIN_FREE_BYTES = 200 * 1024 * 1024
 MAX_CONCURRENT_CAP = 8
+
+
+def _move_into(src, dest):
+    """尽量用原子 rename；DATA_DIR 与下载目录跨文件系统时回退 shutil.move。"""
+    try:
+        os.replace(src, dest)
+    except OSError as e:
+        if getattr(e, "errno", None) == errno.EXDEV:
+            shutil.move(src, dest)
+        else:
+            raise
 
 
 class DownloadCancelled(Exception):
@@ -413,6 +425,7 @@ class DownloadManager:
         self._tasks = {}
         self._cancel_events = {}
         self._done_callbacks = {}
+        self._pending_run = set()  # 已入队但 _run 尚未取出的 task_id，防清理误删取消事件
         self.finished_hook = None
         self._version_seq = int(time.time() * 1000)
         self._executor = ThreadPoolExecutor(max_workers=MAX_CONCURRENT_CAP + 2,
@@ -505,8 +518,22 @@ class DownloadManager:
             self._cancel_events[task_id] = threading.Event()
             if callable(on_done):
                 self._done_callbacks[task_id] = on_done
-        db.queue_add(task_id, task["source_url"], self._queue_payload(task, item))
-        self._executor.submit(self._run, task_id)
+        try:
+            db.queue_add(task_id, task["source_url"], self._queue_payload(task, item))
+            with self._lock:
+                self._pending_run.add(task_id)
+            self._executor.submit(self._run, task_id)
+        except Exception:
+            with self._lock:
+                self._tasks.pop(task_id, None)
+                self._cancel_events.pop(task_id, None)
+                self._done_callbacks.pop(task_id, None)
+                self._pending_run.discard(task_id)
+            try:
+                db.queue_remove(task_id)
+            except Exception:
+                pass
+            raise
         return self.public_task(task_id)
 
     def submit_checked(self, source_url, item=None, source="", on_done=None,
@@ -602,11 +629,10 @@ class DownloadManager:
             if ev:
                 ev.set()
             if t.get("status") == "queued":
-                t["status"] = "cancelled"
-                t["message"] = "已取消"
-                t["finished_at"] = time.time()
+                self._set(task_id, status="cancelled", message="已取消",
+                          finished_at=time.time())
             else:
-                t["message"] = "正在取消…"
+                self._set(task_id, message="正在取消…")
         db.queue_remove(task_id)
         return True
 
@@ -616,7 +642,8 @@ class DownloadManager:
             for tid in list(self._tasks):
                 if self._tasks[tid].get("status") in ("done", "error", "cancelled"):
                     self._tasks.pop(tid, None)
-                    self._cancel_events.pop(tid, None)
+                    if tid not in self._pending_run:
+                        self._cancel_events.pop(tid, None)
                     removed += 1
         return removed
 
@@ -629,8 +656,9 @@ class DownloadManager:
             if t.get("status") not in ("done", "error", "cancelled"):
                 return False, "只有已结束的任务可以删除"
             self._tasks.pop(task_id, None)
-            self._cancel_events.pop(task_id, None)
-            self._done_callbacks.pop(task_id, None)
+            if task_id not in self._pending_run:
+                self._cancel_events.pop(task_id, None)
+                self._done_callbacks.pop(task_id, None)
         try:
             db.queue_remove(task_id)
         except Exception:
@@ -649,8 +677,9 @@ class DownloadManager:
             remove_n = max(0, len(finished) - keep)
             for tid, _ in finished[:remove_n]:
                 self._tasks.pop(tid, None)
-                self._cancel_events.pop(tid, None)
-                self._done_callbacks.pop(tid, None)
+                if tid not in self._pending_run:
+                    self._cancel_events.pop(tid, None)
+                    self._done_callbacks.pop(tid, None)
             return remove_n
 
     def _drop_item(self, task_id):
@@ -858,6 +887,9 @@ class DownloadManager:
                 except Exception as e:
                     self._log("warn", "任务 %s 完成钩子异常：%s" % (task_id, str(e)[:160]))
             self._drop_item(task_id)
+            with self._lock:
+                self._pending_run.discard(task_id)
+                self._cancel_events.pop(task_id, None)
             try:
                 self._prune_finished()
             except Exception:
@@ -1099,7 +1131,7 @@ class DownloadManager:
                     dest = safe_join(final_dir, fname)
                     if not dest:
                         raise RuntimeError("文件名越界")
-                    os.replace(src, dest)
+                    _move_into(src, dest)
                     files.append(dest)
                 if ev.is_set():
                     raise DownloadCancelled()

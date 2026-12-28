@@ -180,6 +180,27 @@ def _blocked_clear_all():
         pass
 
 
+def _blocked_all_keys():
+    """返回全部永久失败记录 [(sec_uid, aweme_id)]，用于清理时同步解除 seen。"""
+    out = []
+    try:
+        with _blocked_conn() as conn:
+            for row in conn.execute("SELECT sec_uid, aweme_id FROM monitor_blocked"):
+                out.append((str(row[0] or ""), str(row[1] or "")))
+    except Exception:
+        pass
+    return out
+
+
+def _blocked_unseen(rows):
+    for sec, aid in rows:
+        if sec and aid:
+            try:
+                _seen_unmark(sec, aid)
+            except Exception:
+                pass
+
+
 def _is_permanent_error(message):
     text = str(message or "")
     return any(word in text for word in _PERMANENT_ERROR_WORDS)
@@ -698,6 +719,10 @@ class AutoMonitor:
                     _blocked_clear(sec)
                 except Exception:
                     pass
+                try:
+                    db.auto_scan_delete(sec)
+                except Exception:
+                    pass
             out = self._users_copy(remaining)
         if removed is not None:
             self._log("info", "移除监控用户：%s" % (removed.get("nickname") or sec[-8:]))
@@ -885,6 +910,7 @@ class AutoMonitor:
                 except Exception:
                     pass
         try:
+            _blocked_unseen(_blocked_all_keys())
             _blocked_clear_all()
         except Exception:
             pass
@@ -955,6 +981,7 @@ class AutoMonitor:
     def clear_blocked(self, sec_uid):
         """清除某个监控用户的永久失败记录（允许后续自动重试或手动下载）。"""
         sec = str(sec_uid or "").strip()
+        _blocked_unseen([(sec, aid) for aid in _blocked_keys(sec)])
         _blocked_clear(sec)
         self._log("info", "已清除永久失败记录：%s" % (sec[-8:] if sec else ""))
         with self._lock:
@@ -1058,10 +1085,6 @@ class AutoMonitor:
             except Exception:
                 pass
             try:
-                _seen_mark(sec, aid, now)
-            except Exception:
-                pass
-            try:
                 self._update_user_fields(sec, {
                     "last_error": "自动下载永久失败：%s" % msg,
                 })
@@ -1085,7 +1108,7 @@ class AutoMonitor:
 
     def _auto_need_full_scan(self, sec_uid, cfg, force_full=False, now=None):
         cutoff_date = str(cfg.get("auto_cutoff_date") or "").strip()
-        if not cutoff_date or force_full:
+        if force_full:
             return True, cutoff_date
         try:
             st = db.auto_scan_get(sec_uid) or {}
@@ -1093,6 +1116,8 @@ class AutoMonitor:
             st = {}
         last_full = float(st.get("last_full_ts") or 0)
         prev_cutoff = str(st.get("cutoff_date") or "")
+        # 无起始日期也要做一次全量扫描并落 last_full_ts；否则每轮都从第一页开始，
+        # 后续页的旧作品永远不会被扫到。
         if prev_cutoff != cutoff_date or not last_full:
             return True, cutoff_date
         cur = float(now if now is not None else time.time())
@@ -1171,6 +1196,7 @@ class AutoMonitor:
                 old_count = 0
                 downloaded_count = 0
                 hit_limit = False
+                scan_complete = False
                 cursor = 0
                 page = 0
                 all_older = False
@@ -1287,6 +1313,7 @@ class AutoMonitor:
                     if hit_limit:
                         break
                     if all_older:
+                        scan_complete = True
                         if full_scan:
                             self._log("info", "监控用户 %s 第 %d 批均早于起始日期，停止继续扫描"
                                       % (nickname, page))
@@ -1304,27 +1331,18 @@ class AutoMonitor:
                         except Exception:
                             has_more, next_cursor = False, 0
                         if not has_more or not next_cursor or next_cursor == cursor:
+                            scan_complete = True
                             break
                         cursor = next_cursor
                         time.sleep(0.2)
                         continue
-                    # 无起始日期时：本批有通过日期过滤的作品但没有新提交，停止向前翻页
-                    if cutoff_ts is None and passed > 0 and batch_new == 0:
-                        parts = []
-                        if downloaded_count:
-                            parts.append("已下载 %d 条" % downloaded_count)
-                        if old_count:
-                            parts.append("%d 条早于起始日期" % old_count)
-                        self._log("info", "监控用户 %s 第 %d 批无新提交%s，停止继续扫描"
-                                  % (nickname, page,
-                                     ("（%s）" % "，".join(parts)) if parts else ""))
-                        break
                     try:
                         has_more = bool(result.get("has_more"))
                         next_cursor = result.get("cursor") or 0
                     except Exception:
                         has_more, next_cursor = False, 0
                     if not has_more or not next_cursor or next_cursor == cursor:
+                        scan_complete = True
                         if page > 1:
                             self._log("info", "监控用户 %s 已翻到底，本次新增 %d 条" %
                                       (nickname, len(user_new)))
@@ -1332,7 +1350,10 @@ class AutoMonitor:
                     cursor = next_cursor
                     time.sleep(0.3)
 
-                if full_scan and cutoff_date and not hit_limit:
+                # 只有扫到边界/起始日期，且未因提交上限中断，才记录本轮完整补扫完成。
+                # 没有 cutoff 时也必须记录，否则每轮都会重新全量扫；scan_limit 截断时也不记，
+                # 让下一轮继续从顶部补，已见作品会快速跳过。
+                if full_scan and scan_complete and not hit_limit:
                     try:
                         db.auto_scan_set(sec_uid, cutoff_date, time.time())
                     except Exception:

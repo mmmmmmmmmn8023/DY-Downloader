@@ -33,7 +33,18 @@ def sanitize_filename(name, max_len=80):
             p += "_"
         parts.append(p)
     out = "/".join(parts).strip("/")
-    return out[:max_len] or "unnamed"
+    out = out[:max_len]
+    # 中文/emoji 多字节字符按字符数截断仍可能超过 Linux 255 字节 NAME_MAX；
+    # 留出日期/序号/.part/.flv 等后缀余量，按 180 字节保守截断。
+    if len(out.encode("utf-8")) > 180:
+        b = out.encode("utf-8")[:180]
+        while b:
+            try:
+                out = b.decode("utf-8")
+                break
+            except UnicodeDecodeError:
+                b = b[:-1]
+    return out or "unnamed"
 
 
 def render_template(template, variables, default="{title}", segment_max=80):

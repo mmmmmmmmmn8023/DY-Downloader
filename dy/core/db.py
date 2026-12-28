@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import sqlite3
@@ -207,14 +208,16 @@ def authors_import(items):
                 if not dir_name:
                     from . import author_dir
                     dir_name = author_dir.make_author_dir(uid, first) or ("%s-%s" % (first, uid))
-                try:
-                    created = float(raw.get("created_at") or now)
-                except Exception:
-                    created = now
-                try:
-                    updated_at = float(raw.get("updated_at") or created)
-                except Exception:
-                    updated_at = created
+                def _safe_ts(value, default):
+                    try:
+                        v = float(value)
+                    except (TypeError, ValueError):
+                        return default
+                    if not math.isfinite(v) or v <= 0 or v > 4102444800:  # 2100-01-01
+                        return default
+                    return v
+                created = _safe_ts(raw.get("created_at"), now)
+                updated_at = _safe_ts(raw.get("updated_at"), created)
                 conn.execute(
                     "INSERT INTO authors(uid,sec_uid,unique_id,current_nickname,first_nickname,"
                     "author_dir,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?) "
@@ -251,6 +254,22 @@ def auto_scan_get(sec_uid):
             return {"cutoff_date": str(row[0] or ""), "last_full_ts": float(row[1] or 0)}
         except sqlite3.Error:
             return {}
+        finally:
+            conn.close()
+
+
+def auto_scan_delete(sec_uid):
+    sec_uid = str(sec_uid or "").strip()
+    if not sec_uid:
+        return False
+    with _LOCK:
+        conn = _connect()
+        try:
+            conn.execute("DELETE FROM auto_scan_state WHERE sec_uid=?", (sec_uid,))
+            conn.commit()
+            return True
+        except sqlite3.Error:
+            return False
         finally:
             conn.close()
 
@@ -761,7 +780,7 @@ def sync_delete_paths(paths):
 
 def sync_counts():
     """按状态汇总同步条数。"""
-    counts = {"done": 0, "failed": 0, "pending": 0, "total": 0}
+    counts = {"done": 0, "failed": 0, "pending": 0, "skipped": 0, "total": 0}
     with _LOCK:
         conn = _connect()
         try:

@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 import time
 
 from curl_cffi import requests as cffi_requests
@@ -16,6 +17,7 @@ from .sign import (
     request_likes, request_bookmarks, request_profile_other, request_posts,
     request_digg, request_collect, request_collects, request_collect_videos,
 )
+from .sign.websign import UIFID_COOKIE_NAMES
 from .parser import _clean_title, _media_allowed
 from .user import normalize_user
 
@@ -32,6 +34,8 @@ _AUTHOR_POSTS_CACHE_TTL = 60
 _USER_PAGE_CACHE = {}
 _USER_PAGE_CACHE_TTL = 300
 _USER_PAGE_MAX_ENTRIES = 32
+_USER_PAGE_MAX_PAGE = 100
+_USER_PAGE_LOCK = threading.RLock()
 _SELF_PROFILE_URL = ("https://www.douyin.com/aweme/v1/web/user/profile/self/"
                      "?device_platform=webapp&aid=6383&channel=channel_pc_web")
 _PROFILE_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -66,6 +70,15 @@ def _resolve_cookie(cookie):
 
 def _cookie_tag(cookie):
     return hashlib.sha256(str(cookie or "").encode("utf-8")).hexdigest()[:16]
+
+
+def _cookie_has_uifid(cookie):
+    """WebSign 受保护接口必须有 UIFID，否则登录态看起来有效但请求必然失败。"""
+    for part in str(cookie or "").split(";"):
+        k, sep, v = part.partition("=")
+        if sep and k.strip() in UIFID_COOKIE_NAMES and v.strip():
+            return True
+    return False
 
 
 def _collect_total(value):
@@ -568,7 +581,9 @@ def _sync_self_caches_after_remove(kind, cookie):
     tag = _cookie_tag(cookie)
     for key in list(_SELF_LIST_CACHE.keys()):
         try:
-            if key[0] == tag and key[1] == kind:
+            if key[0] == tag and (
+                    key[1] == kind
+                    or (kind == "favorites" and key[1] == "favorites_folder")):
                 _SELF_LIST_CACHE.pop(key, None)
         except Exception:
             pass
@@ -1071,6 +1086,12 @@ def fetch_user_posts(sec_uid, cursor=0, count=18, cookie=None):
 
 
 def fetch_user_posts_page(sec_uid, page=1, count=12, cookie=None):
+    """作者作品分页入口：同一进程内串行处理，避免并发翻页把缓存游标写乱。"""
+    with _USER_PAGE_LOCK:
+        return _fetch_user_posts_page_impl(sec_uid, page=page, count=count, cookie=cookie)
+
+
+def _fetch_user_posts_page_impl(sec_uid, page=1, count=12, cookie=None):
     """作者作品分页（B站式翻页，固定每页 count 条）；底层按抖音 cursor 顺序拉取并切片缓存。
 
     抖音 cursor 接口每次返回条数并不严格等于 count，因此服务端维护
@@ -1083,7 +1104,7 @@ def fetch_user_posts_page(sec_uid, page=1, count=12, cookie=None):
         raise RuntimeError("未设置抖音 Cookie，请先在账号设置中填写")
     if len(ck) > MAX_COOKIE_LEN:
         raise RuntimeError("Cookie 过长")
-    page_i = max(1, _as_int(page, 1))
+    page_i = min(_USER_PAGE_MAX_PAGE, max(1, _as_int(page, 1)))
     count_i = max(1, min(50, _as_int(count, 12) or 12))
     key = (_cookie_tag(ck), sec, count_i)
     now = time.time()
@@ -1101,17 +1122,25 @@ def fetch_user_posts_page(sec_uid, page=1, count=12, cookie=None):
                 _USER_PAGE_CACHE.pop(k, None)
     # 需要至少 page_i * count_i 条连续数据；按 cursor 顺序补足到缓冲
     needed = page_i * count_i
+    seen_cursors = set()
     while len(state["buffer"]) < needed and not state["exhausted"]:
         cur = _as_int(state.get("next_cursor"), 0)
+        if cur in seen_cursors:
+            state["exhausted"] = True
+            break
+        seen_cursors.add(cur)
         res, err = _author_posts_http(sec, ck, cur, count_i)
         if not res:
             raise RuntimeError("获取用户作品列表失败：%s" % (err or "未知错误"))
         added = res.get("items") or []
         if not added:
-            raise RuntimeError("获取用户作品列表失败：接口返回空列表")
+            # 0 作品作者 / 已翻到底：这是正常空列表，不是错误
+            state["exhausted"] = True
+            break
         state["buffer"].extend(added)
-        state["next_cursor"] = _as_int(res.get("cursor"), 0)
-        if not res.get("has_more"):
+        next_cursor = _as_int(res.get("cursor"), 0)
+        state["next_cursor"] = next_cursor
+        if not res.get("has_more") or next_cursor == cur:
             state["exhausted"] = True
         state["ts"] = time.time()
     # 作者作品总数：优先用资料缓存，没有则拉一次资料（资料缓存 10 分钟）
@@ -1163,6 +1192,9 @@ def check_cookie(cookie=None):
     if len(ck) > MAX_COOKIE_LEN:
         return {"valid": False, "reason": "error",
                 "message": "Cookie 过长（上限 %d 字符）" % MAX_COOKIE_LEN}
+    if not _cookie_has_uifid(ck):
+        return {"valid": False, "reason": "expired",
+                "message": "Cookie 缺少 UIFID，无法生成抖音安全签名，请重新复制完整 Cookie"}
     try:
         direct_raw, derr, not_login = _fetch_self_profile_direct(ck)
     except Exception as e:

@@ -50,7 +50,7 @@ from __future__ import annotations
 import hashlib
 import time
 from collections.abc import Iterable, Mapping, Sequence
-from urllib.parse import quote
+from urllib.parse import quote_plus
 
 #: String #39 of the VM's table. Per project; this one is douyin_web.
 SALT = "A96D855A08C0A9707F8BEF0D9A527E4E"
@@ -98,7 +98,7 @@ def encode_pairs(pairs: Iterable[tuple[str, str]]) -> str:
     the URL is a signature over bytes the platform never sees. ``*-._`` are the
     characters URLSearchParams leaves alone.
     """
-    return "&".join(f"{quote(k, safe='*-._')}={quote(v, safe='*-._')}" for k, v in pairs)
+    return "&".join(f"{quote_plus(k, safe='*-._')}={quote_plus(v, safe='*-._')}" for k, v in pairs)
 
 
 def sign(

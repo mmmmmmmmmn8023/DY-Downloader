@@ -129,7 +129,7 @@ def parse_share_html(html, aweme_id="", request_url=""):
                 if isinstance(it, dict) and (not target or str(it.get("aweme_id") or it.get("id") or "") == target):
                     found = it
                     break
-            if found is None and isinstance(items[0], dict):
+            if found is None and not target and isinstance(items[0], dict):
                 found = items[0]
             if found is not None:
                 break

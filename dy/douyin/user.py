@@ -19,7 +19,7 @@ def _valid_sec_uid(value):
     return s if _SEC_UID_VALUE_RE.match(s) else ""
 
 
-def _sec_uid_from_url(url):
+def _sec_uid_from_url(url, proxy=""):
     """从单个抖音 URL 提取用户 sec_uid；不是用户链接返回 None。"""
     try:
         p = urllib.parse.urlparse(str(url or ""))
@@ -30,7 +30,7 @@ def _sec_uid_from_url(url):
         return None
     if host in links.SHORT_HOSTS:
         try:
-            final = links.resolve_short(url)
+            final = links.resolve_short(url, proxy=proxy)
         except Exception:
             return None
         if not final:
@@ -49,7 +49,7 @@ def _sec_uid_from_url(url):
     return _valid_sec_uid(m.group(1))
 
 
-def parse_user_input(text):
+def parse_user_input(text, proxy=""):
     """从输入文本解析用户 sec_uid；作品链接/非抖音链接/无法识别返回 None。
 
     支持:
@@ -75,7 +75,7 @@ def parse_user_input(text):
                 if short_tried >= 3:
                     continue
                 short_tried += 1
-            sec = _sec_uid_from_url(u)
+            sec = _sec_uid_from_url(u, proxy=proxy)
             if sec:
                 return sec
     # 再从剩余文本里找纯 sec_uid（排除已识别 URL 的文本，避免把作品链接里的片段误判）

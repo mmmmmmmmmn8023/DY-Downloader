@@ -600,7 +600,9 @@ class LiveManager:
                 seg_min = int(live_cfg.get("live_segment_minutes") or 0)
             except Exception:
                 seg_min = 0
-            if seg_min > 0:
+            # 仅自动录制按分段循环重启；手动录制若也加 -t，默认 30 分钟会直接
+            # 在首段结束后停止，且没有自动续录。手动会话不传 -t，录到手动停止/断流。
+            if seg_min > 0 and str(auto_uid or "").strip():
                 cmd += ["-t", str(seg_min * 60)]
             cmd += [
                 "-c", "copy", "-f", "flv", part_path,
@@ -829,6 +831,21 @@ class LiveManager:
                 pass
         return True
 
+    def stop_by_auto_uid(self, sec_uid):
+        """停止某个监控作者名下的自动录制会话，返回请求停止的数量。"""
+        sec = str(sec_uid or "").strip()
+        if not sec:
+            return 0
+        with self._lock:
+            ids = [s["id"] for s in self._sessions
+                   if s.get("_auto_uid") == sec and self._is_active_status(s.get("status"))]
+        for sid in ids:
+            try:
+                self.stop(sid)
+            except Exception:
+                pass
+        return len(ids)
+
     def stop_all_sessions(self):
         """停止所有正在录制/停止中的会话，返回要求停止的数量。"""
         with self._lock:
@@ -853,7 +870,16 @@ class LiveManager:
         delay = int(live_cfg.get("live_reconnect_delay") or 30)
         started = 0
         for u in users or []:
-            if not isinstance(u, dict) or not u.get("live_record"):
+            if not isinstance(u, dict):
+                continue
+            sec0 = str(u.get("sec_uid") or "").strip()
+            if not u.get("live_record"):
+                if sec0:
+                    try:
+                        self.stop_by_auto_uid(sec0)
+                        self._auto_state.pop(sec0, None)
+                    except Exception:
+                        pass
                 continue
             sec = str(u.get("sec_uid") or "").strip()
             if not sec:

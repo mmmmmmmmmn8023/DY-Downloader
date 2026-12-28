@@ -115,7 +115,7 @@ def _cookie_dict(cookie):
 
 def _split_pair(part):
     name, _, value = part.partition("=")
-    return urllib.parse.unquote(name), urllib.parse.unquote(value)
+    return urllib.parse.unquote_plus(name), urllib.parse.unquote_plus(value)
 
 
 def _base_params():

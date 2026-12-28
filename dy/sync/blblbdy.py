@@ -46,9 +46,22 @@
 import hashlib
 import json
 import os
+import re
 import time
+import urllib.parse
 
 __all__ = ["Blblbdy", "AuthError", "UploadError", "retry"]
+
+
+def _safe_error(value, limit=400):
+    """异常文本脱敏：网络异常会把完整 URL（含 access_token/client_secret/code）带出来。"""
+    text = str(value if value is not None else "")
+    text = re.sub(
+        r"(?i)(access_token|refresh_token|client_secret|client_id|device_code|code)=([^&\s\"']+)",
+        r"\1=***", text,
+    )
+    text = re.sub(r"(?i)(Bearer\s+)[A-Za-z0-9._~+/-]+=*", r"\1***", text)
+    return text[:limit]
 
 # ---- 常量 ----
 OPENAPI_MARK = "xpansdk"          # 百度要求第三方 SDK 带这个标识
@@ -161,7 +174,11 @@ class Blblbdy:
         """统一请求出口：合并公共参数、注入 token、识别鉴权失效。"""
         p = dict(params or {})
         p.setdefault("openapi", OPENAPI_MARK)
-        if self._token and "access_token" not in p and p.get("method") != "uinfo":
+        # OAuth 端点使用 client_secret/code，绝不能把旧的 access_token 塞进 URL；
+        # 百度侧会把整个 query 原样写进异常，造成凭据泄露。
+        if (self._token and "access_token" not in p
+                and p.get("method") != "uinfo"
+                and not str(url or "").startswith(OAUTH_HOST)):
             p["access_token"] = self._token
 
         def _do():
@@ -169,9 +186,10 @@ class Blblbdy:
                 method, url, params=p, data=data, files=files,
                 timeout=timeout or self.timeout)
 
-        resp = retry(_do, times=_retry, delay=0.8,
-                     catch=(Exception,))
-        return resp
+        try:
+            return retry(_do, times=_retry, delay=0.8, catch=(Exception,))
+        except Exception as e:
+            raise UploadError(_safe_error(e)) from None
 
     @staticmethod
     def _json(resp, what=""):
@@ -457,13 +475,11 @@ class Blblbdy:
         return b"".join(chunks)
 
     def exists(self, path):
-        """目标路径是否存在（目录或文件）。父目录不存在时返回 False。"""
+        """目标路径是否存在（目录或文件）；列目录失败直接抛出，不能误判为不存在。"""
         parent = os.path.dirname(path.rstrip("/")) or "/"
         name = os.path.basename(path.rstrip("/"))
-        try:
-            return any(e.get("server_filename") == name for e in self.list_all(parent))
-        except UploadError:
-            return False
+        items = self.list_all(parent)
+        return any(e.get("server_filename") == name for e in items)
 
     def walk(self, path, max_depth=16):
         """递归列出 path 下所有条目，返回 [(完整路径, 是否目录, 大小)]。"""
@@ -505,7 +521,8 @@ class Blblbdy:
                 continue
             r = self._request("POST", XPAN_FILE, params={
                 "method": "create", "access_token": self._token},
-                data={"path": cur, "isdir": "1", "size": "0", "block_list": "[]"})
+                data={"path": cur, "isdir": "1", "size": "0", "block_list": "[]"},
+                _retry=1)  # 建目录非幂等：失败后先 list 确认，不能盲目重试 create
             j = self._json(r, "mkdir")
             if j.get("errno") not in (0, None):
                 # 建目录失败不致命：可能是并发已建，再查一次
