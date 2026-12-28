@@ -2181,6 +2181,43 @@
     .img-preview-nav.prev{ left: 10px; }
     .img-preview-nav.next{ right: 10px; }
 
+    /* ===== 视频播放预览（点视频封面进入，播放完整视频） ===== */
+    .video-preview-overlay{
+      position: fixed; inset: 0; z-index: 410;
+      background: rgba(0,0,0,0.96);
+      display: none; align-items: center; justify-content: center;
+      padding: 16px;
+    }
+    .video-preview-overlay.show{ display: flex; }
+    .video-preview-stage{
+      width: min(1100px, 96vw); max-height: 92vh;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .video-preview-head{
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; min-width: 0;
+    }
+    .video-preview-title{
+      min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      color: #e6edf3; font-size: 13px;
+    }
+    .video-preview-close{
+      flex: 0 0 auto; border: 1px solid #30363d; background: #161b22;
+      color: #e6edf3; border-radius: 8px; padding: 5px 12px;
+      font-size: 12px; cursor: pointer;
+    }
+    .video-preview-player{
+      display: block; width: auto; max-width: 100%; max-height: 82vh;
+      margin: 0 auto; background: #000; border-radius: 8px; outline: none;
+    }
+    .video-preview-error{ min-height: 18px; color: #f85149; font-size: 12px; text-align: center; }
+    body.video-preview-open{ overflow: hidden; }
+    @media (max-width: 680px){
+      .video-preview-overlay{ padding: 10px; }
+      .video-preview-stage{ width: 100%; max-height: 94dvh; gap: 8px; }
+      .video-preview-player{ max-height: 78dvh; }
+    }
+
     /* 滚动条 */
     ::-webkit-scrollbar{ width: 8px; }
     ::-webkit-scrollbar-track{ background: transparent; }
@@ -3026,7 +3063,8 @@ body.cookie-gated{ overflow: hidden; }
 }
 
 /* ===== DYD 抖音视频封面：抖音封面原图为 3:4（如 323×430），按抖音比例显示，避免被 16:9 裁切 ===== */
-.dynamic-card.kind-video .dy-cover-wrap{ aspect-ratio: 3 / 4; }
+.dynamic-card.kind-video .dy-cover-wrap,
+.dynamic-card.kind-image .dy-cover-wrap{ aspect-ratio: 3 / 4; }
 .dynamic-card .dy-cover, .dynamic-card .dy-images img{ cursor: zoom-in; }
 
 /* ===== DYD 动态卡网格：手机端（≤680px）固定一排 2 个 ===== */

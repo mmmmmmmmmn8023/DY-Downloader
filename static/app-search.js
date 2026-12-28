@@ -31,6 +31,7 @@ function normalizeItem(it) {
     co_creator_nums: Number(it.co_creator_nums) || 0,
     cooperation_tag: String(it.cooperation_tag || ''),
     images: Array.isArray(it.images) ? it.images : [],
+    video_urls: Array.isArray(it.video_urls) ? it.video_urls : [],
     share_url: String(it.share_url || ''),
     source_url: String(it.source_url || it.final_url || it.share_url || ''),
     final_url: String(it.final_url || '')
@@ -147,31 +148,25 @@ function itemCard(it) {
   var coverHtml = '';
   if (kind === 'video') {
     if (coverSrc) {
+      (window.dydVideoById = window.dydVideoById || {})[id] = {
+        urls: Array.isArray(it.video_urls) ? it.video_urls.slice() : [],
+        title: title,
+        cover: it.preview_cover || it.cover || ''
+      };
       coverHtml = '<div class="dy-cover-wrap">' +
-        '<img class="dy-cover" src="' + escapeAttr(coverSrc) + '" data-preview="' + escapeAttr(it.preview_cover || it.cover || '') + '" alt="' + escapeAttr(title) + '" title="' + escapeAttr(title) + '" loading="lazy" onclick="previewImage(this.dataset.preview)" onerror="thumbError(this,\'hide\')">' +
+        '<img class="dy-cover" src="' + escapeAttr(coverSrc) + '" alt="' + escapeAttr(title) + '" title="' + escapeAttr(title) + '" loading="lazy" onclick="openDydVideo(this.closest(\'.dynamic-card\').dataset.id)" onerror="thumbError(this,\'hide\')">' +
         '<span class="dy-duration">' + escapeHtml(it.duration_sec ? fmtDuration(it.duration_sec) : '视频') + '</span>' +
         '</div>';
     }
-  } else if (images.length === 1) {
-    coverHtml = '<div class="dy-cover-wrap">' +
-      '<img class="dy-cover" src="' + escapeAttr(thumbUrl(images[0])) + '" data-preview="' + escapeAttr(images[0]) + '" alt="' + escapeAttr(title) + '" loading="lazy" onclick="previewImage(this.dataset.preview)" onerror="thumbError(this,\'hide\')">' +
-      '</div>';
-  } else if (images.length > 1) {
+  } else if (images.length) {
     (window.dydGalleryById = window.dydGalleryById || {})[id] = images;
-    var imgList = images.slice(0, 8);
-    // 4 张用 2×2；2/3 张保持对应列数；超过 4 张用 4 列铺成 2 行，保证图片区填满 16:9。
-    var cols = imgList.length === 4 ? 2 : (imgList.length < 4 ? Math.max(2, imgList.length) : 4);
     var imageCount = images.length > 1
       ? '<span class="dy-image-count">' + images.length + ' 张</span>'
       : '';
-    var gallery = images.length > 8
-      ? '<button type="button" class="dy-gallery-btn" onclick="openDydGallery(this.closest(\'.dynamic-card\').dataset.id, 0)">查看全部 ' + images.length + ' 张</button>'
-      : '';
-    coverHtml = '<div class="dy-images-wrap"><div class="dy-images cols-' + cols + '">' +
-      imgList.map(function (u, idx) {
-        return '<img src="' + escapeAttr(thumbUrl(u)) + '" alt="" loading="lazy" onclick="openDydGallery(this.closest(\'.dynamic-card\').dataset.id, ' + idx + ')" onerror="thumbError(this,\'fade30\')">';
-      }).join('') +
-      '</div>' + imageCount + gallery + '</div>';
+    coverHtml = '<div class="dy-cover-wrap">' +
+      '<img class="dy-cover" src="' + escapeAttr(thumbUrl(images[0])) + '" alt="' + escapeAttr(title) + '" title="' + escapeAttr(title) + '" loading="lazy" onclick="openDydGallery(this.closest(\'.dynamic-card\').dataset.id, 0)" onerror="thumbError(this,\'hide\')">' +
+      imageCount +
+      '</div>';
   }
   return '<div class="card dynamic-card kind-' + kind + (checked ? ' selected' : '') + '" data-id="' + escapeAttr(id) + '">' +
     '<div class="dy-header-wrap"><div class="dy-header">' +

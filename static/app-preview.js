@@ -203,3 +203,89 @@ document.addEventListener("keydown", function (e) {
     imagePreviewStep(1);
   }
 }, true);
+
+// ==================== 视频播放预览 ====================
+let videoPreviewUrls = [];
+let videoPreviewIndex = 0;
+let videoPreviewActive = false;
+
+function setVideoPreviewSource() {
+  const player = document.getElementById("videoPreviewPlayer");
+  if (!player) return;
+  const url = videoPreviewUrls[videoPreviewIndex] || "";
+  if (!url) return;
+  player.src = url;
+  player.load();
+  const promise = player.play();
+  if (promise && typeof promise.catch === "function") promise.catch(() => {});
+}
+
+function openDydVideo(id) {
+  const info = ((window.dydVideoById || {})[id]) || null;
+  if (!info) return;
+  if (!info.urls || !info.urls.length) {
+    if (info.cover) previewImage(info.cover);
+    else showToast("暂无可用视频地址", "warn");
+    return;
+  }
+  const overlay = document.getElementById("videoPreview");
+  const title = document.getElementById("videoPreviewTitle");
+  const error = document.getElementById("videoPreviewError");
+  if (!overlay) return;
+  videoPreviewUrls = info.urls.slice();
+  videoPreviewIndex = 0;
+  videoPreviewActive = true;
+  if (title) title.textContent = info.title || "视频播放";
+  if (error) error.textContent = "";
+  overlay.classList.add("show");
+  document.body.classList.add("video-preview-open");
+  setVideoPreviewSource();
+}
+
+function closeVideoPreview() {
+  const overlay = document.getElementById("videoPreview");
+  const player = document.getElementById("videoPreviewPlayer");
+  videoPreviewActive = false;
+  videoPreviewUrls = [];
+  videoPreviewIndex = 0;
+  if (player) {
+    player.pause();
+    player.removeAttribute("src");
+    player.load();
+  }
+  if (overlay) overlay.classList.remove("show");
+  document.body.classList.remove("video-preview-open");
+}
+
+function onVideoPreviewBackdropClick() {
+  closeVideoPreview();
+}
+
+function onVideoPreviewError() {
+  if (!videoPreviewActive) return;
+  if (videoPreviewIndex + 1 < videoPreviewUrls.length) {
+    videoPreviewIndex += 1;
+    setVideoPreviewSource();
+    return;
+  }
+  const error = document.getElementById("videoPreviewError");
+  if (error) error.textContent = "视频加载失败，链接可能已失效，请尝试「直达」或在下载列表重试。";
+  const player = document.getElementById("videoPreviewPlayer");
+  if (player) player.pause();
+}
+
+(function bindVideoPreview() {
+  const player = document.getElementById("videoPreviewPlayer");
+  if (!player) return;
+  player.addEventListener("error", onVideoPreviewError);
+})();
+
+document.addEventListener("keydown", function (e) {
+  const overlay = document.getElementById("videoPreview");
+  if (!overlay || !overlay.classList.contains("show")) return;
+  if (e.key === "Escape" || e.key === "Esc") {
+    e.preventDefault();
+    e.stopPropagation();
+    closeVideoPreview();
+  }
+}, true);
