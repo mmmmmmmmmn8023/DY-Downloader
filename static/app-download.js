@@ -51,6 +51,8 @@ function _dlStatsHtml(tasks) {
     (cancelled ? '<span class="cancelled">取消 ' + cancelled + '</span>' : '');
 }
 
+var retryBusy = {};  // 重试请求期间跨轮询保留按钮禁用，避免 innerHTML 重建后重复点击
+
 function _dlItemHtml(t) {
   var st = t.status || 'queued';
   var pct = Math.max(0, Math.min(100, Number(t.progress) || 0));
@@ -62,10 +64,12 @@ function _dlItemHtml(t) {
   if (st === 'queued' || st === 'downloading') {
     action = '<button class="dl-btn cancel" title="取消" data-id="' + escapeAttr(t.task_id) + '" onclick="cancelTask(this.dataset.id)"><svg class="i"><use href="#ic-x"/></svg></button>';
   } else if (st === 'error') {
-    action = '<button class="dl-btn retry" title="重试" data-id="' + escapeAttr(t.task_id) + '" onclick="retryTask(this)"><svg class="i"><use href="#ic-refresh"/></svg></button>' +
+    var _dis = retryBusy[t.task_id] ? ' disabled' : '';
+    action = '<button class="dl-btn retry" title="重试" data-id="' + escapeAttr(t.task_id) + '" onclick="retryTask(this)"' + _dis + '><svg class="i"><use href="#ic-refresh"/></svg></button>' +
       '<button class="dl-btn delete" title="删除失败任务" data-id="' + escapeAttr(t.task_id) + '" onclick="removeTask(this.dataset.id)"><svg class="i"><use href="#ic-eraser"/></svg></button>';
   } else if (st === 'cancelled') {
-    action = '<button class="dl-btn retry" title="重试" data-id="' + escapeAttr(t.task_id) + '" onclick="retryTask(this)"><svg class="i"><use href="#ic-refresh"/></svg></button>';
+    var _dis2 = retryBusy[t.task_id] ? ' disabled' : '';
+    action = '<button class="dl-btn retry" title="重试" data-id="' + escapeAttr(t.task_id) + '" onclick="retryTask(this)"' + _dis2 + '><svg class="i"><use href="#ic-refresh"/></svg></button>';
   }
   var errHtml = '';
   if (st === 'error') {
@@ -88,6 +92,11 @@ function _dlItemHtml(t) {
 }
 
 function renderDownloadPanel() {
+  // 状态已离开 error/cancelled（或任务已删除）后释放重试锁
+  Object.keys(retryBusy).forEach(function (id) {
+    var t = downloadTasks[id];
+    if (!t || (t.status !== 'error' && t.status !== 'cancelled')) delete retryBusy[id];
+  });
   var list = document.getElementById('downloadList');
   var statsEl = document.getElementById('dlStats');
   var tasks = Object.keys(downloadTasks).map(function (k) { return downloadTasks[k]; });
@@ -156,7 +165,12 @@ async function pollStatus() {
       if (parsedItems.length) renderCurrentItems();
       var hv = document.getElementById('historyView');
       if (hv && !hv.classList.contains('hidden') && typeof loadHistoryPage === 'function') {
-        loadHistoryPage(historyPage);
+        var hbody = document.getElementById('historyBody');
+        var htop = hbody ? hbody.scrollTop : 0;
+        // 后台任务完成触发的刷新保留用户当前滚动位置，避免看到一半被拉回顶部。
+        Promise.resolve(loadHistoryPage(historyPage)).then(function () {
+          if (hbody) hbody.scrollTop = htop;
+        });
       }
     }
   } catch (e) {
@@ -223,8 +237,9 @@ async function cancelTask(taskId) {
 async function retryTask(btn) {
   var taskId = (btn && btn.dataset ? btn.dataset.id : '') || (typeof btn === 'string' ? btn : '');
   if (!taskId) return;
+  if (retryBusy[taskId]) return;
+  retryBusy[taskId] = true;
   if (btn && btn.dataset) {
-    if (btn.dataset.retrying === '1') return;
     btn.dataset.retrying = '1';
     btn.disabled = true;
   }
@@ -233,6 +248,7 @@ async function retryTask(btn) {
     kickStatusPoll();
   } catch (e) {
     showToast(e.message || '重试失败', 'err');
+    delete retryBusy[taskId];
     if (btn && btn.dataset) {
       btn.dataset.retrying = '';
       btn.disabled = false;
