@@ -128,6 +128,7 @@ function itemCard(it) {
     ? '<span class="coop-tag" title="' + escapeAttr('主作者：' + (it.author || '未知作者') + '\n共创作者：' + (coNames.join('、') || '-')) + '">共创</span>'
     : '';
   var timeStr = it.publish_time ? fmtDateTime(it.publish_time) : '';
+  var shortTimeStr = it.publish_time ? fmtDate(it.publish_time) : '';
   var direct = it.share_url
     ? '<a class="btn-direct" href="' + escapeAttr(it.share_url) + '" target="_blank" rel="noopener">直达</a>'
     : '';
@@ -174,7 +175,7 @@ function itemCard(it) {
       (it.pinned ? '<span class="dy-pinned">置顶</span>' : '') +
       '<span class="dy-type ' + typeCls + '">' + typeLabel + '</span>' +
       coopBadge +
-      '<span class="dy-time">' + escapeHtml(timeStr) + '</span>' +
+      '<span class="dy-time" title="' + escapeAttr(timeStr) + '"><span class="dy-time-full">' + escapeHtml(timeStr) + '</span><span class="dy-time-compact">' + escapeHtml(shortTimeStr) + '</span></span>' +
     '</div></div>' +
     titleHtml + textHtml + coverHtml +
     '<div class="dy-actions-wrap"><div class="dy-actions">' + direct + dlBtn + '</div></div>' +

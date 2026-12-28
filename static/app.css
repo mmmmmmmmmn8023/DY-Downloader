@@ -1117,6 +1117,7 @@
     .dynamic-card .dy-header{
       display: flex; align-items: center;
       gap: 6px; min-width: 0;
+      flex-wrap: nowrap;
       /* margin-bottom 移除：间距由外层 .dy-header-wrap 统一控制 */
     }
     /* 类型徽章：容器规格与「下载记录」的 .history-type 保持一致
@@ -1145,6 +1146,11 @@
          不再挤压类型徽章或撑出卡片边界。 */
       flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
       margin-left: auto;
+    }
+    .dynamic-card .dy-time-compact{ display: none; }
+    @media (max-width: 400px){
+      .dynamic-card .dy-time-full{ display: none; }
+      .dynamic-card .dy-time-compact{ display: inline; }
     }
 
     /* 标题 / 正文（互斥显示） */
@@ -3070,7 +3076,7 @@ body.cookie-gated{ overflow: hidden; }
   /* 手机端两列时把动态卡内容整体收小，避免标题/徽标/按钮挤在一起 */
   .dyn-grid .card.dynamic-card{ padding: 10px 9px; gap: 8px; border-radius: 8px; }
   .dyn-grid .dynamic-card .dy-header-wrap{ margin-bottom: 6px; }
-  .dyn-grid .dynamic-card .dy-header{ gap: 4px; flex-wrap: wrap; }
+  .dyn-grid .dynamic-card .dy-header{ gap: 3px; }
   .dyn-grid .dynamic-card .dy-type, .dyn-grid .dynamic-card .dy-pinned{ font-size: 10px; padding: 1px 5px; }
   .dyn-grid .dynamic-card .dy-time{ font-size: 9px; }
   .dyn-grid .dynamic-card .dy-title-wrap{ min-height: 32px; }
