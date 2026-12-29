@@ -150,11 +150,6 @@ jobs:
           done
           echo '  ✓ 本地版内容正确'
 
-          # 生成校验和，随 Release 一起发布
-          (cd dist && sha256sum \
-            "douyin-downloader-server-${VER}.zip" \
-            "douyin-downloader-local-${VER}.zip" > SHA256SUMS)
-          cat dist/SHA256SUMS
           echo 'ZIP VALIDATION OK'
 
       - name: 创建/更新 Release（gh CLI 替代 gh-release action）
@@ -180,7 +175,6 @@ jobs:
           |---|---|
           | **douyin-downloader-server-${VER}.zip** | Linux/Python 服务端部署 |
           | **douyin-downloader-local-${VER}.zip** | Windows 本地版（双击 start.bat，含 ffmpeg.exe） |
-          | **SHA256SUMS** | 校验压缩包完整性 |
 
           构建提交：\`${GITHUB_SHA}\`
 
@@ -197,7 +191,6 @@ jobs:
           ARGS=( "${VER}"
             "dist/douyin-downloader-server-${VER}.zip"
             "dist/douyin-downloader-local-${VER}.zip"
-            "dist/SHA256SUMS"
             --title "${VER}"
             --notes "${BODY}" )
           if [ "$IS_TAG" = "true" ]; then

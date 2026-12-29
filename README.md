@@ -17,7 +17,7 @@
 | **本地版** | Windows 单机，双击 `start.bat` 一键启动 | 代码 + `start.bat` + `ffmpeg/ffmpeg.exe` |
 
 GitHub Releases 每个版本号附带两个压缩包：`douyin-downloader-server-*.zip`（服务器版）、
-`douyin-downloader-local-*.zip`（本地版），以及 `SHA256SUMS` 校验和。
+`douyin-downloader-local-*.zip`（本地版）。
 
 > 普通下载/自动监控/网盘同步**不需要** ffmpeg 和 Playwright。直播录制需要 ffmpeg 与 Playwright 取流：
 > 本地版已内置 `ffmpeg.exe`，Playwright Chromium 由 `start.bat` 首次启动时自动安装；
