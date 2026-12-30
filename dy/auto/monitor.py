@@ -388,6 +388,72 @@ def _auto_cutoff_ts(cfg):
         return None
 
 
+def _apply_config_patch(current, patch):
+    """纯内存合并并校验配置 patch；返回 (new_cfg, error_str_or_None)。"""
+    new = dict(current)
+    for key in _BOOL_FIELDS:
+        if key in patch:
+            value = patch[key]
+            if not isinstance(value, bool):
+                return None, "%s 必须为布尔值" % key
+            new[key] = value
+    if "auto_interval" in patch:
+        value = patch["auto_interval"]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None, "检查间隔必须为 5~1440 的整数（分钟）"
+        if isinstance(value, float):
+            if not value.is_integer():
+                return None, "检查间隔必须为 5~1440 的整数（分钟）"
+            value = int(value)
+        if value < 5 or value > 1440:
+            return None, "检查间隔必须为 5~1440 的整数（分钟）"
+        new["auto_interval"] = int(value)
+    if "auto_cutoff_date" in patch:
+        raw_cd = patch["auto_cutoff_date"]
+        if raw_cd is None:
+            raw_cd = ""
+        if not isinstance(raw_cd, str):
+            return None, "起始日期格式应为 YYYY-MM-DD"
+        cd = raw_cd.strip()
+        if cd:
+            if not re.match(r"^\d{4}-\d{2}-\d{2}$", cd):
+                return None, "起始日期格式应为 YYYY-MM-DD"
+            try:
+                time.strptime(cd, "%Y-%m-%d")
+            except Exception:
+                return None, "起始日期格式应为 YYYY-MM-DD"
+        new["auto_cutoff_date"] = cd
+    if "auto_cooldown_minutes" in patch:
+        raw_cd = patch["auto_cooldown_minutes"]
+        if isinstance(raw_cd, bool) or not isinstance(raw_cd, (int, float)):
+            return None, "风控冷却必须为 0~10080 的整数（分钟）"
+        if isinstance(raw_cd, float):
+            if not raw_cd.is_integer():
+                return None, "风控冷却必须为 0~10080 的整数（分钟）"
+            raw_cd = int(raw_cd)
+        if raw_cd < 0 or raw_cd > 10080:
+            return None, "风控冷却必须为 0~10080 的整数（分钟）"
+        new["auto_cooldown_minutes"] = int(raw_cd)
+    if "auto_batch_limit" in patch:
+        raw_bl = patch["auto_batch_limit"]
+        if isinstance(raw_bl, bool) or not isinstance(raw_bl, (int, float)):
+            return None, "每轮提交上限必须为 1~50 的整数"
+        if isinstance(raw_bl, float):
+            if not raw_bl.is_integer():
+                return None, "每轮提交上限必须为 1~50 的整数"
+            raw_bl = int(raw_bl)
+        if raw_bl < 1 or raw_bl > 50:
+            return None, "每轮提交上限必须为 1~50 的整数"
+        new["auto_batch_limit"] = int(raw_bl)
+    for key in _URL_FIELDS:
+        if key in patch:
+            ok, result = _validate_url_field(key, patch[key])
+            if not ok:
+                return None, result
+            new[key] = result
+    return new, None
+
+
 class AutoMonitor:
     """自动监控调度器。线程安全：配置/用户列表通过 SQLite app_config 持久化。"""
 
@@ -576,68 +642,9 @@ class AutoMonitor:
         if not isinstance(patch, dict):
             return False, "配置参数格式不正确"
         with self._lock:
-            current = self.get_config()
-            new = dict(current)
-            for key in _BOOL_FIELDS:
-                if key in patch:
-                    value = patch[key]
-                    if not isinstance(value, bool):
-                        return False, "%s 必须为布尔值" % key
-                    new[key] = value
-            if "auto_interval" in patch:
-                value = patch["auto_interval"]
-                if isinstance(value, bool) or not isinstance(value, (int, float)):
-                    return False, "检查间隔必须为 5~1440 的整数（分钟）"
-                if isinstance(value, float):
-                    if not value.is_integer():
-                        return False, "检查间隔必须为 5~1440 的整数（分钟）"
-                    value = int(value)
-                if value < 5 or value > 1440:
-                    return False, "检查间隔必须为 5~1440 的整数（分钟）"
-                new["auto_interval"] = int(value)
-            if "auto_cutoff_date" in patch:
-                raw_cd = patch["auto_cutoff_date"]
-                if raw_cd is None:
-                    raw_cd = ""
-                if not isinstance(raw_cd, str):
-                    return False, "起始日期格式应为 YYYY-MM-DD"
-                cd = raw_cd.strip()
-                if cd:
-                    if not re.match(r"^\d{4}-\d{2}-\d{2}$", cd):
-                        return False, "起始日期格式应为 YYYY-MM-DD"
-                    try:
-                        time.strptime(cd, "%Y-%m-%d")
-                    except Exception:
-                        return False, "起始日期格式应为 YYYY-MM-DD"
-                new["auto_cutoff_date"] = cd
-            if "auto_cooldown_minutes" in patch:
-                raw_cd = patch["auto_cooldown_minutes"]
-                if isinstance(raw_cd, bool) or not isinstance(raw_cd, (int, float)):
-                    return False, "风控冷却必须为 0~10080 的整数（分钟）"
-                if isinstance(raw_cd, float):
-                    if not raw_cd.is_integer():
-                        return False, "风控冷却必须为 0~10080 的整数（分钟）"
-                    raw_cd = int(raw_cd)
-                if raw_cd < 0 or raw_cd > 10080:
-                    return False, "风控冷却必须为 0~10080 的整数（分钟）"
-                new["auto_cooldown_minutes"] = int(raw_cd)
-            if "auto_batch_limit" in patch:
-                raw_bl = patch["auto_batch_limit"]
-                if isinstance(raw_bl, bool) or not isinstance(raw_bl, (int, float)):
-                    return False, "每轮提交上限必须为 1~50 的整数"
-                if isinstance(raw_bl, float):
-                    if not raw_bl.is_integer():
-                        return False, "每轮提交上限必须为 1~50 的整数"
-                    raw_bl = int(raw_bl)
-                if raw_bl < 1 or raw_bl > 50:
-                    return False, "每轮提交上限必须为 1~50 的整数"
-                new["auto_batch_limit"] = int(raw_bl)
-            for key in _URL_FIELDS:
-                if key in patch:
-                    ok, result = _validate_url_field(key, patch[key])
-                    if not ok:
-                        return False, result
-                    new[key] = result
+            new, err = _apply_config_patch(self.get_config(), patch)
+            if err:
+                return False, err
             try:
                 self._save_config(new)
             except Exception as e:
@@ -647,6 +654,85 @@ class AutoMonitor:
         if new.get("auto_enabled"):
             self._wake()
         return True, new
+
+    def save_form_state(self, patch, users_list):
+        """原子保存自动监控表单草稿：配置 + 完整用户列表一次事务写库并热更新调度。
+
+        运行态字段（initialized / cooldown_until / fail_count 等）以数据库当前记录为准，
+        草稿只覆盖用户可编辑的 enabled / live_record / nickname / avatar，避免保存草稿时重置监控状态。
+        """
+        if not isinstance(patch, dict):
+            return False, "配置参数格式不正确"
+        if not isinstance(users_list, list):
+            return False, "监控用户列表格式不正确"
+        removed_secs = []
+        with self._lock:
+            new_cfg, err = _apply_config_patch(self.get_config(), patch)
+            if err:
+                return False, err
+            stored = self._load_users_unlocked()
+            by_sec = {u["sec_uid"]: u for u in stored}
+            merged = []
+            seen = set()
+            for item in users_list:
+                if not isinstance(item, dict):
+                    continue
+                sec = str(item.get("sec_uid") or "").strip()
+                if not _SEC_UID_RE.match(sec) or sec in seen:
+                    continue
+                seen.add(sec)
+                base = by_sec.get(sec)
+                if base is not None:
+                    u = dict(base)
+                    if item.get("nickname") is not None:
+                        u["nickname"] = str(item.get("nickname") or "")[:80]
+                    if item.get("avatar") is not None:
+                        u["avatar"] = str(item.get("avatar") or "")[:500]
+                else:
+                    u = _normalize_user_entry({
+                        "sec_uid": sec,
+                        "nickname": (str(item.get("nickname") or "").strip()[:80] or ("用户_" + sec[-6:])),
+                        "avatar": str(item.get("avatar") or "")[:500],
+                        "enabled": True,
+                        "live_record": False,
+                        "added_at": self._now(),
+                        "initialized": False,
+                    })
+                    if u is None:
+                        continue
+                if "enabled" in item:
+                    u["enabled"] = bool(item.get("enabled"))
+                if "live_record" in item:
+                    u["live_record"] = bool(item.get("live_record"))
+                merged.append(u)
+            for u in stored:
+                if u["sec_uid"] not in seen:
+                    removed_secs.append(u["sec_uid"])
+            try:
+                db.set_config_values({
+                    AUTO_CONFIG_KEY: dict(new_cfg),
+                    AUTO_USERS_KEY: [dict(x) for x in merged],
+                })
+            except Exception as e:
+                return False, "保存自动监控设置失败：%s" % _short_err(e)
+            self._recompute_next_under_lock(new_cfg)
+        # 提交成功后再做与单删一致的外围清理（仅针对本次移除的用户）
+        for sec in removed_secs:
+            try:
+                _seen_clear(sec)
+            except Exception as e:
+                self._log("error", "清理监控已见记录失败：%s" % _short_err(e))
+            try:
+                _blocked_clear(sec)
+            except Exception:
+                pass
+            try:
+                db.auto_scan_delete(sec)
+            except Exception:
+                pass
+        self._log("info", "自动监控设置已保存（监控用户 %d 个）" % len(merged))
+        self._wake()
+        return True, {"config": new_cfg, "users": [dict(x) for x in merged]}
 
     def add_user(self, sec_uid, nickname="", avatar=""):
         sec = str(sec_uid if sec_uid is not None else "").strip()

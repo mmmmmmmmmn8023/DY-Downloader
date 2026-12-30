@@ -37,6 +37,7 @@ function openLiveModal() {
 function closeLiveModal() {
   var el = document.getElementById('liveModal');
   if (el) el.classList.remove('show');
+  if (typeof clearSettingsDirty === 'function') clearSettingsDirty('liveModal');
 }
 
 function hasActiveLiveSessions() {
@@ -208,6 +209,7 @@ async function saveLiveConfig() {
       liveStatusData = Object.assign({}, liveStatusData || {}, { config: d.config });
       fillLiveForm(d.config);
     }
+    if (typeof clearSettingsDirty === 'function') clearSettingsDirty('liveModal');
     if (d.stopped) showToast('录播总开关已关闭，已停止 ' + d.stopped + ' 个录制会话', 'warn');
     else showToast('直播录制设置已保存');
     await pollLiveStatus();

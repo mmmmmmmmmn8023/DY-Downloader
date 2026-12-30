@@ -540,11 +540,6 @@ class LiveManager:
             sess = self._find_locked(session_id)
             return self._public_locked(sess) if sess else None
 
-    def is_active(self, session_id):
-        with self._lock:
-            sess = self._find_locked(session_id)
-            return bool(sess and self._is_active_status(sess.get("status")))
-
     def start(self, url, auto_uid="", auto_name="", cfg=None):
         """开始录制一个直播间，返回新 session（公开字段 dict）。失败抛 ValueError/RuntimeError。"""
         live_cfg = self._live_cfg(cfg)

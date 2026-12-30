@@ -142,7 +142,7 @@ function historyItemHtml(it) {
       '<div class="history-meta">' +
         '<span class="history-uid">UID ' + escapeHtml(authorUid || '-') + '</span>' +
         '<span class="history-ids">ID ' + escapeHtml(aid) + '</span>' +
-        '<span class="history-time">' + escapeHtml(fmtDate(it.created_at || 0)) + '</span>' +
+        '<span class="history-time">' + escapeHtml(fmtDate(it.created_at || 0).replace(/^\d{4}-/, '')) + '</span>' +
       '</div>' +
     '</div>' +
     '<button class="history-del" onclick="event.stopPropagation();confirmRemoveHistory(this.dataset.aweme)" title="从记录中移除" aria-label="移除" data-aweme="' + escapeAttr(aid) + '"><svg class="i"><use href="#ic-x"/></svg></button>' +
@@ -236,7 +236,7 @@ async function confirmRemoveHistory(awemeId) {
   try {
     await api('/api/history/remove', { method: 'POST', body: JSON.stringify({ aweme_id: awemeId }) });
     downloadedSet.delete(awemeId);
-    if (parsedItems.length) renderCurrentItems();
+    if (parsedItems.length && typeof syncVisibleItemCardsUI === 'function') syncVisibleItemCardsUI();
     await loadHistoryPage(historyPage);
   } catch (e) {
     showToast(e.message || '移除失败', 'err');
@@ -265,7 +265,7 @@ async function confirmClearHistory() {
     showToast('已清空 ' + (d.removed || 0) + ' 条记录');
     if (typeof refreshDownloadedIndex === 'function') await refreshDownloadedIndex();
     else downloadedSet = new Set();
-    if (parsedItems.length) renderCurrentItems();
+    if (parsedItems.length && typeof syncVisibleItemCardsUI === 'function') syncVisibleItemCardsUI();
     historyPage = 1;
     await loadHistoryPage(1);
   } catch (e) {

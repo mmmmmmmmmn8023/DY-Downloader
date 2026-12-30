@@ -21,6 +21,7 @@ async function openSyncModal() {
   // 先取回服务端配置再打开弹窗：加载失败时不让用户面对空表单误保存覆盖
   var ok = await loadSyncStatus(true);
   if (!ok) { showToast('读取网盘同步设置失败，请稍后重试', 'err'); return; }
+  if (typeof clearSettingsDirty === 'function') clearSettingsDirty('syncModal');
   if (el) el.classList.add('show');
   syncLogLastId = 0;
   syncLogSession = '';
@@ -34,6 +35,7 @@ function closeSyncModal() {
   var el = document.getElementById('syncModal');
   if (el) el.classList.remove('show');
   stopSyncLogPolling();
+  if (typeof clearSettingsDirty === 'function') clearSettingsDirty('syncModal');
 }
 
 // ---- 网盘同步实时日志轮询（弹窗打开时启动，关闭时停止）----
@@ -442,6 +444,7 @@ async function saveSyncConfig() {
   try {
     var d = await api('/api/sync/config', { method: 'POST', body: JSON.stringify(payload) });
     if (!d || d.ok === false) { showToast((d && d.error) || '保存失败', 'err'); return; }
+    if (typeof clearSettingsDirty === 'function') clearSettingsDirty('syncModal');
     showToast(d.config && d.config.enabled ? '已保存，自动同步已开启' : '已保存');
     closeSyncModal();
   } catch (e) {

@@ -134,15 +134,18 @@ function itemCard(it) {
     : '';
   var timeStr = it.publish_time ? fmtDateTime(it.publish_time) : '';
   var shortTimeStr = it.publish_time ? fmtDate(it.publish_time) : '';
-  var direct = it.share_url
-    ? '<a class="btn-direct" href="' + escapeAttr(it.share_url) + '" target="_blank" rel="noopener">直达</a>'
+  var safeShare = (typeof safeHttpUrl === 'function') ? safeHttpUrl(it.share_url) : '';
+  var direct = safeShare
+    ? '<a class="btn-direct" href="' + escapeAttr(safeShare) + '" target="_blank" rel="noopener">直达</a>'
     : '';
-  var checkbox = isDl ? '<span class="item-checkbox-placeholder"></span>'
+  var isLocal = typeof isLocalDownloadMode === 'function' && isLocalDownloadMode();
+  var lockDl = isDl && !isLocal;
+  var checkbox = lockDl ? '<span class="item-checkbox-placeholder"></span>'
     : '<input type="checkbox" class="item-checkbox" data-id="' + escapeAttr(id) + '"' +
       (checked ? ' checked' : '') + ' onchange="onItemCheck(this.dataset.id, this.checked)">';
-  var dlBtn = isDl
+  var dlBtn = lockDl
     ? '<button class="btn-download downloaded" disabled>已下载</button>'
-    : '<button class="btn-download" data-id="' + escapeAttr(id) + '" onclick="downloadItem(this.dataset.id)">' +
+    : '<button class="btn-download" title="' + escapeAttr(isDl ? '服务器已下载过，点此保存到当前设备' : '') + '" data-id="' + escapeAttr(id) + '" onclick="downloadItem(this.dataset.id)">' +
       '下载</button>';
   var hasImage = kind === 'image' ? images.length > 0 : !!coverSrc;
   var typeBadge = '<span class="dy-type ' + typeCls + '">' + typeLabel + '</span>';
@@ -282,13 +285,15 @@ function _userPaginationHtml(inputId, position) {
 }
 
 function selectableVisibleItems() {
-  return visibleItems().filter(function (it) { return !downloadedSet.has(String(it.aweme_id || '')); });
+  var isLocal = typeof isLocalDownloadMode === 'function' && isLocalDownloadMode();
+  return visibleItems().filter(function (it) { return isLocal || !downloadedSet.has(String(it.aweme_id || '')); });
 }
 
 function updateSelectedCount() {
-  // 已下载完成的项从勾选集合里剔除，避免「已选 1」却无可提交目标
+  // 服务器模式下已下载完成的项从勾选集合里剔除；本地模式允许勾选服务器已下载作品
+  var isLocal = typeof isLocalDownloadMode === 'function' && isLocalDownloadMode();
   Array.from(selectedIds).forEach(function (id) {
-    if (downloadedSet.has(id)) selectedIds.delete(id);
+    if (!isLocal && downloadedSet.has(id)) selectedIds.delete(id);
   });
   var n = selectedIds.size;
   var countEl = document.getElementById('selectedCount');
@@ -306,19 +311,60 @@ function updateSelectedCount() {
   }
 }
 
+// 只就地同步可见卡片的按钮文字/禁用态、复选框和选中高亮，不重建卡片 DOM：
+// 避免点一下下载或勾一下复选框就丢失按钮焦点、文本选择和滚动位置。
+function syncVisibleItemCardsUI() {
+  if (typeof downloadedSet === 'undefined') return;
+  var isLocal = typeof isLocalDownloadMode === 'function' && isLocalDownloadMode();
+  var nodes = document.querySelectorAll('.dynamic-card[data-id]');
+  for (var i = 0; i < nodes.length; i++) {
+    var node = nodes[i];
+    var id = String((node.dataset && node.dataset.id) || '');
+    if (!id) continue;
+    var isDl = downloadedSet.has(id);
+    node.classList.toggle('selected', selectedIds.has(id));
+    var lockDl = isDl && !isLocal;
+    var cb = node.querySelector('.item-checkbox');
+    var ph = node.querySelector('.item-checkbox-placeholder');
+    if (cb) {
+      cb.checked = selectedIds.has(id);
+      if (lockDl) {
+        var sp = document.createElement('span');
+        sp.className = 'item-checkbox-placeholder';
+        cb.parentNode.replaceChild(sp, cb);
+      }
+    } else if (ph && !lockDl) {
+      var tmp = document.createElement('div');
+      tmp.innerHTML = '<input type="checkbox" class="item-checkbox" data-id="' + escapeAttr(id) + '"' +
+        (selectedIds.has(id) ? ' checked' : '') + ' onchange="onItemCheck(this.dataset.id, this.checked)">';
+      if (tmp.firstElementChild) ph.parentNode.replaceChild(tmp.firstElementChild, ph);
+    }
+    var btn = node.querySelector('.btn-download');
+    if (btn) {
+      btn.className = lockDl ? 'btn-download downloaded' : 'btn-download';
+      btn.disabled = lockDl;
+      btn.textContent = lockDl ? '已下载' : '下载';
+      btn.title = (isDl && isLocal) ? '服务器已下载过，点此保存到当前设备' : '';
+    }
+  }
+}
+
 function toggleSelectAll(checked) {
   selectableVisibleItems().forEach(function (it) {
     var id = String(it.aweme_id || '');
     if (checked) selectedIds.add(id); else selectedIds.delete(id);
   });
-  renderCurrentItems();
+  syncVisibleItemCardsUI();
+  updateSelectedCount();
 }
 
 function onItemCheck(id, checked) {
   id = String(id || '');
   if (!id) return;
   if (checked) selectedIds.add(id); else selectedIds.delete(id);
-  renderCurrentItems();
+  var nodes = document.querySelectorAll('.dynamic-card[data-id="' + id + '"]');
+  for (var i = 0; i < nodes.length; i++) nodes[i].classList.toggle('selected', !!checked);
+  updateSelectedCount();
 }
 
 function renderAuthorCard(items) {
@@ -371,10 +417,8 @@ async function doSearch() {
     return;
   }
   var singleVideo = isSingleVideoInput(text);
-  var btn = document.getElementById('searchBtn');
   var seq = ++searchSeq;
   var content = document.getElementById('content');
-  if (btn) { btn.disabled = true; btn.textContent = '搜索中...'; }
   userMode = false;
   currentUser = null;
   currentAuthor = null;
@@ -428,8 +472,6 @@ async function doSearch() {
           : '请检查链接是否有效、作品是否公开') + '</div></div>';
     }
     showToast(e.message || '解析失败', 'err');
-  } finally {
-    if (seq === searchSeq && btn) { btn.disabled = false; btn.textContent = '搜索'; }
   }
 }
 

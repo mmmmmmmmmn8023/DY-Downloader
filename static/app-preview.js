@@ -235,13 +235,11 @@ function openDydVideo(id) {
     return;
   }
   const overlay = document.getElementById("videoPreview");
-  const title = document.getElementById("videoPreviewTitle");
   const error = document.getElementById("videoPreviewError");
   if (!overlay) return;
   videoPreviewUrls = info.urls.slice();
   videoPreviewIndex = 0;
   videoPreviewActive = true;
-  if (title) title.textContent = info.title || "视频播放";
   if (error) error.textContent = "";
   overlay.classList.add("show");
   document.body.classList.add("video-preview-open");

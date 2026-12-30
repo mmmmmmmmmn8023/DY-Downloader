@@ -151,6 +151,9 @@ async function startAfterLogin() {
     try { cookieOk = await ensureCookieGate(); } catch (e) { cookieOk = false; }
     if (!cookieOk) return;
   }
+  if (typeof syncDownloadTarget === 'function') {
+    try { await syncDownloadTarget(); } catch (e) {}
+  }
   await refreshDownloadedIndex();
   try { await refreshCookieStatus(); } catch (e) {}
   if (typeof startCookieWatch === 'function') startCookieWatch();

@@ -24,6 +24,7 @@ DEFAULT_CONFIG = {
     "proxy": "",
     "speed_limit": 0,
     "max_duration": 0,
+    "download_target": "server",
     "live_record_enabled": False,
     "live_qn": 10000,
     "live_segment_minutes": 30,
@@ -155,12 +156,6 @@ def set_config_values(values):
             conn.commit()
         finally:
             conn.close()
-
-
-_AUTHOR_BACKUP_FIELDS = (
-    "uid", "sec_uid", "unique_id", "current_nickname",
-    "first_nickname", "author_dir", "created_at", "updated_at",
-)
 
 
 def authors_all():

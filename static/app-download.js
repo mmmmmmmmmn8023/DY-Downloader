@@ -53,13 +53,67 @@ function _dlStatsHtml(tasks) {
 
 var retryBusy = {};  // 重试请求期间跨轮询保留按钮禁用，避免 innerHTML 重建后重复点击
 
+// 「下载到本地」：自动触发与任务面板按钮共用
+var localSaveTriggered = {};
+var _localSaveRequesting = {};
+var _localSaveQueue = [];
+var _localSaveTimer = null;
+
+function _triggerLocalBrowserDownload(url, filename) {
+  try {
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename || '';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { try { a.remove(); } catch (e) {} }, 1000);
+  } catch (e) {}
+}
+
+function _drainLocalSaveQueue() {
+  if (_localSaveTimer) return;
+  var next = _localSaveQueue.shift();
+  if (!next) return;
+  _triggerLocalBrowserDownload(next.url, next.name);
+  _localSaveTimer = setTimeout(function () {
+    _localSaveTimer = null;
+    _drainLocalSaveQueue();
+  }, 1200);
+}
+
+async function requestLocalSave(taskId, manual) {
+  taskId = String(taskId || '').trim();
+  if (!taskId || _localSaveRequesting[taskId]) return false;
+  _localSaveRequesting[taskId] = true;
+  try {
+    var d = await api('/api/local_dl/prepare', { method: 'POST', body: JSON.stringify({ task_id: taskId }) });
+    _localSaveQueue.push({ url: location.origin + d.url, name: d.name });
+    if (manual || _localSaveQueue.length <= 1) {
+      showToast(d.mode === 'zip'
+        ? '已打包 zip，正在保存到本机（完整传完后服务器暂存自动删除）'
+        : '正在保存到本机（完整传完后服务器暂存自动删除）', 'ok');
+    }
+    _drainLocalSaveQueue();
+    return true;
+  } catch (e) {
+    showToast(e.message || '本地暂存已清理，请点重试重新下载', 'warn');
+    return false;
+  } finally {
+    delete _localSaveRequesting[taskId];
+  }
+}
+
 function _dlItemHtml(t) {
   var st = t.status || 'queued';
+  var isLocal = t.target === 'local';
   var pct = Math.max(0, Math.min(100, Number(t.progress) || 0));
   var title = t.title || t.message || '无标题';
   var author = t.author || '';
   var stText = DL_STATUS_TEXT[st] || st;
+  if (isLocal && st === 'downloading') stText = '本地准备中';
   if (st === 'downloading') stText += ' · ' + pct + '%';
+  if (isLocal && st === 'done') stText = '已完成 · 本地';
   var action = '';
   if (st === 'queued' || st === 'downloading') {
     action = '<button class="dl-btn cancel" title="取消" data-id="' + escapeAttr(t.task_id) + '" onclick="cancelTask(this.dataset.id)"><svg class="i"><use href="#ic-x"/></svg></button>';
@@ -70,6 +124,9 @@ function _dlItemHtml(t) {
   } else if (st === 'cancelled') {
     var _dis2 = retryBusy[t.task_id] ? ' disabled' : '';
     action = '<button class="dl-btn retry" title="重试" data-id="' + escapeAttr(t.task_id) + '" onclick="retryTask(this)"' + _dis2 + '><svg class="i"><use href="#ic-refresh"/></svg></button>';
+  } else if (st === 'done' && isLocal) {
+    action = '<button class="dl-btn retry" title="保存到本机（暂存已清理时请重试任务）" data-id="' + escapeAttr(t.task_id) + '" onclick="requestLocalSave(this.dataset.id, true)"><svg class="i"><use href="#ic-inbox"/></svg></button>' +
+      '<button class="dl-btn delete" title="删除任务" data-id="' + escapeAttr(t.task_id) + '" onclick="removeTask(this.dataset.id)"><svg class="i"><use href="#ic-eraser"/></svg></button>';
   }
   var errHtml = '';
   if (st === 'error') {
@@ -82,7 +139,7 @@ function _dlItemHtml(t) {
     : '';
   return '<div class="dl-item ' + escapeAttr(st) + '" data-task-id="' + escapeAttr(t.task_id) + '">' +
     '<div class="dl-row"><span class="dl-msg" title="' + escapeAttr(title) + '">' + escapeHtml(title) + '</span>' +
-      '<span class="dl-qn-slot"></span><span class="dl-action-slot">' + action + '</span></div>' +
+      '<span class="dl-qn-slot">' + (isLocal ? '<span style="font-size:11px;color:#fe2c55;border:1px solid rgba(254,44,85,.45);border-radius:4px;padding:0 4px;margin-left:6px;">本地</span>' : '') + '</span><span class="dl-action-slot">' + action + '</span></div>' +
     '<div class="dl-meta"><span class="dl-up">' + escapeHtml(author) + '</span>' +
       '<span class="dl-st">' + escapeHtml(stText) + '</span>' +
       '<span class="dl-time">' + escapeHtml(fmtDateTime(t.created_at || 0)) + '</span></div>' +
@@ -103,7 +160,7 @@ function renderDownloadPanel() {
   if (statsEl) statsEl.innerHTML = _dlStatsHtml(tasks);
   if (!list) return;
   if (!tasks.length) {
-    list.innerHTML = '<div style="text-align:center;color:#7d8590;padding:20px;">暂无下载任务</div>';
+    list.innerHTML = '<div style="text-align:center;color:var(--text-label);padding:20px;">暂无下载任务</div>';
     return;
   }
   var rank = { queued: 0, downloading: 1, done: 4, error: 5, cancelled: 6 };
@@ -158,6 +215,7 @@ async function pollStatus() {
     if (d.changed && typeof d.changed === 'object') {
       var removedIds = Array.isArray(d.removed) ? d.removed : Object.keys(d.removed || {});
       removedIds.forEach(function (tid) { delete downloadTasks[tid]; });
+      removedIds.forEach(function (tid) { delete localSaveTriggered[tid]; });
       Object.keys(d.changed).forEach(function (tid) { downloadTasks[tid] = d.changed[tid]; });
       taskVersions = d.versions || {};
     } else {
@@ -172,6 +230,15 @@ async function pollStatus() {
     var changes = { ok: 0, err: 0, cancelled: 0 };
     list.forEach(function (t) {
       var old = prevStatuses[t.task_id];
+      if (t.target === 'local') {
+        // 本地转存不计入服务器历史汇总，不在页面刷新后对旧任务自动弹下载；
+        // 只对本次页面轮询观察到从进行中转为完成的 local 任务自动触发浏览器下载。
+        if (t.status === 'done' && old && old !== 'done' && !localSaveTriggered[t.task_id]) {
+          localSaveTriggered[t.task_id] = true;
+          requestLocalSave(t.task_id, false);
+        }
+        return;
+      }
       if (old && old !== t.status) {
         if (t.status === 'done') { changes.ok++; newDone = true; }
         else if (t.status === 'error') changes.err++;
@@ -195,7 +262,7 @@ async function pollStatus() {
     if (newDone) {
       await refreshDownloadedIndex();
       if (typeof refreshSelfDownloadedButtons === 'function') refreshSelfDownloadedButtons();
-      if (parsedItems.length) renderCurrentItems();
+      if (parsedItems.length && typeof syncVisibleItemCardsUI === 'function') syncVisibleItemCardsUI();
       var hv = document.getElementById('historyView');
       if (hv && !hv.classList.contains('hidden') && typeof loadHistoryPage === 'function') {
         var hbody = document.getElementById('historyBody');
@@ -318,7 +385,10 @@ async function _submitItem(it, force) {
   var url = itemUrl(it);
   if (!url) throw new Error('缺少原始链接');
   var d = await api('/api/download', {
-    method: 'POST', body: JSON.stringify({ url: url, force: !!force, aweme_id: id })
+    method: 'POST', body: JSON.stringify({
+      url: url, force: !!force, aweme_id: id,
+      target: (typeof getDownloadTarget === 'function' ? getDownloadTarget() : 'server')
+    })
   });
   if (d.already_downloaded) { downloadedSet.add(id); return 'already_downloaded'; }
   if (d.already_active) return 'already_active';
@@ -333,9 +403,13 @@ async function downloadItem(id) {
     var res = await _submitItem(it, false);
     if (res === 'already_downloaded') showToast('该作品已下载过', 'warn');
     else if (res === 'already_active') showToast('已有相同下载任务在进行', 'warn');
-    else { showToast('已加入下载队列'); setDownloadPanelOpen(true); }
+    else {
+      showToast((typeof getDownloadTarget === 'function' && getDownloadTarget() === 'local')
+        ? '已提交本地下载：服务器完成后自动保存到当前设备' : '已加入下载队列');
+      setDownloadPanelOpen(true);
+    }
     kickStatusPoll();
-    renderCurrentItems();
+    if (typeof syncVisibleItemCardsUI === 'function') syncVisibleItemCardsUI();
   } catch (e) {
     showToast(e.message || '提交下载失败', 'err');
   }
@@ -382,7 +456,8 @@ async function _submitMany(items, label) {
   if (btn) btn.textContent = '批量下载';
   if (stats.ok > 0) setDownloadPanelOpen(true);
   kickStatusPoll();
-  renderCurrentItems();
+  if (typeof syncVisibleItemCardsUI === 'function') syncVisibleItemCardsUI();
+  if (typeof updateSelectedCount === 'function') updateSelectedCount();
   var msg = label + '：已提交 ' + stats.ok + ' 个';
   if (stats.skipped) msg += '，跳过 ' + stats.skipped + ' 个';
   if (stats.failed) msg += '，失败 ' + stats.failed + ' 个';
@@ -392,8 +467,9 @@ async function _submitMany(items, label) {
 
 async function batchDownload() {
   if (batchSubmitting) return;
+  var isLocal = typeof isLocalDownloadMode === 'function' && isLocalDownloadMode();
   var items = parsedItems.filter(function (it) {
-    return selectedIds.has(String(it.aweme_id || '')) && !downloadedSet.has(String(it.aweme_id || ''));
+    return selectedIds.has(String(it.aweme_id || '')) && (isLocal || !downloadedSet.has(String(it.aweme_id || '')));
   });
   if (!items.length) { showToast('请先勾选要下载的作品', 'warn'); return; }
   await _submitMany(items, '批量下载');
@@ -437,7 +513,9 @@ function openDlAllScope() {
   if (titleEl) titleEl.textContent = '下载全部 · ' + nick;
   var descEl = document.getElementById('dlAllScopeDesc');
   if (descEl) {
-    descEl.textContent = '每批最多提交 ' + DL_ALL_LIMIT + ' 条未下载内容；已下载自动跳过。';
+    descEl.textContent = (typeof isLocalDownloadMode === 'function' && isLocalDownloadMode())
+      ? ('本地模式：每批最多提交 ' + DL_ALL_LIMIT + ' 条内容，不跳过服务器已下载作品。')
+      : ('每批最多提交 ' + DL_ALL_LIMIT + ' 条未下载内容；已下载自动跳过。');
   }
   var modal = document.getElementById('dlAllScopeModal');
   if (modal) modal.classList.add('show');
@@ -477,14 +555,15 @@ async function downloadAllItems() {
   }
   // 普通解析模式：只处理当前列表（按当前类型筛选），不做跨页
   if (!parsedItems.length) { showToast('请先解析链接', 'warn'); return; }
+  var isLocal = typeof isLocalDownloadMode === 'function' && isLocalDownloadMode();
   var targets = visibleItems().filter(function (it) {
-    return !downloadedSet.has(String(it.aweme_id || ''));
+    return isLocal || !downloadedSet.has(String(it.aweme_id || ''));
   });
   if (!targets.length) { showToast('当前范围内的作品均已下载', 'warn'); return; }
   var kindText = currentTab === 'video' ? '视频' : (currentTab === 'image' ? '图文' : '作品');
   var ok = await askConfirm({
     title: '下载全部',
-    message: '将下载当前列表中的 ' + targets.length + ' 个未下载' + kindText + '，确认开始？',
+    message: '将下载当前列表中的 ' + targets.length + ' 个' + (isLocal ? '' : '未下载') + kindText + '，确认开始？',
     foot: '任务会进入底部下载队列，可在下载任务面板查看进度。',
     okText: '开始下载'
   });
@@ -500,6 +579,7 @@ async function downloadAllByScope(scope) {
   var secUid = String(currentUser.sec_uid);
   var nick = String(currentUser.nickname || '该作者');
   var scopeLabel = _dlAllScopeLabel(scope);
+  var isLocal = typeof isLocalDownloadMode === 'function' && isLocalDownloadMode();
 
   batchSubmitting = true;
   btn.dataset.busy = '1';
@@ -540,7 +620,7 @@ async function downloadAllByScope(scope) {
         if (!id || seenIds[id]) continue;
         seenIds[id] = true;
         if (!_dlAllKindMatch(it, scope)) { outOfScope++; continue; }
-        if (downloadedSet.has(id)) { skipDownloaded++; continue; }
+        if (!isLocal && downloadedSet.has(id)) { skipDownloaded++; continue; }
         todo.push(it);
         if (todo.length >= DL_ALL_LIMIT) break;
       }
@@ -616,7 +696,8 @@ async function downloadAllByScope(scope) {
   restoreBtn();
   if (stats.ok > 0) setDownloadPanelOpen(true);
   kickStatusPoll();
-  renderCurrentItems();
+  if (typeof syncVisibleItemCardsUI === 'function') syncVisibleItemCardsUI();
+  if (typeof updateSelectedCount === 'function') updateSelectedCount();
 
   var doneLines = [];
   if (outOfScope) doneLines.push('不在所选范围：' + outOfScope + ' 条');

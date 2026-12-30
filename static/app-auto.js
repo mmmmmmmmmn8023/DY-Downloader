@@ -2,6 +2,7 @@
 
 var autoStatusData = null;
 var autoUiUsers = [];
+var autoUsersDraftDirty = false;
 var autoPollTimer = null;
 var autoPollGen = 0;
 var autoFormFilled = false;
@@ -17,6 +18,8 @@ function openAutoModal() {
   var m = document.getElementById('autoModal');
   if (m) m.classList.add('show');
   autoFormFilled = false;
+  autoUsersDraftDirty = false;
+  if (typeof clearSettingsDirty === 'function') clearSettingsDirty('autoModal');
   var logBox = document.getElementById('autoLogBox');
   if (logBox) logBox.innerHTML = '';
   stopAutoPoll();
@@ -44,6 +47,8 @@ function openAutoModal() {
 function closeAutoModal() {
   var m = document.getElementById('autoModal');
   if (m) m.classList.remove('show');
+  autoUsersDraftDirty = false;
+  if (typeof clearSettingsDirty === 'function') clearSettingsDirty('autoModal');
   stopAutoPoll();
 }
 
@@ -69,14 +74,19 @@ async function refreshAutoStatus(fillForm) {
     var d = await api('/api/auto/status');
     if (!d || d.ok === false) throw new Error((d && d.error) || '读取状态失败');
     autoStatusData = d;
-    autoUiUsers = Array.isArray(d.users) ? d.users.slice() : [];
-    var cfg = d.config || {};
-    if (fillForm && !autoFormFilled) {
-      fillAutoForm(cfg);
-      autoFormFilled = true;
+    var _dirty = isAutoModalOpen() && (autoUsersDraftDirty || (typeof isSettingsDirty === 'function' && isSettingsDirty('autoModal')));
+    if (!_dirty) {
+      autoUiUsers = Array.isArray(d.users) ? d.users.slice() : [];
+      if (fillForm && !autoFormFilled) {
+        fillAutoForm(d.config || {});
+        autoFormFilled = true;
+      }
+      renderAutoUsers();
+      renderAutoStatusBox(d);
+    } else {
+      // 弹窗里有未保存的草稿：后台轮询只刷新日志与顶部状态，绝不覆盖用户正在编辑的草稿
+      if (autoStatusData) autoStatusData._draftPreserved = true;
     }
-    renderAutoStatusBox(d);
-    renderAutoUsers();
     renderAutoLog(d.log || []);
     updateAutoFloat(d);
     if (typeof syncMonitorBtn === 'function') syncMonitorBtn();
@@ -84,7 +94,7 @@ async function refreshAutoStatus(fillForm) {
   } catch (e) {
     if (isAutoModalOpen()) {
       var box = document.getElementById('autoStatusBox');
-      if (box) box.innerHTML = '<span class="status-pill err"><i class="dot"></i>读取状态失败</span>';
+      if (box && !autoUsersDraftDirty) box.innerHTML = '<span class="status-pill err"><i class="dot"></i>读取状态失败</span>';
       var rp = document.getElementById('autoRunPill');
       if (rp) { rp.classList.remove('running'); rp.classList.add('err'); }
       var rt = document.getElementById('autoRunText');
@@ -129,47 +139,11 @@ function fillAutoForm(cfg) {
   setVal('autoNotifyUrls', cfg.wecom_webhook || '');
 }
 
-async function _saveAutoPartial(patch, okMsg) {
-  try {
-    var d = await api('/api/auto/config', { method: 'POST', body: JSON.stringify(patch) });
-    if (!d || d.ok === false) throw new Error((d && d.error) || '保存失败');
-    if (d.config) {
-      if (autoStatusData) autoStatusData.config = d.config;
-      if (typeof renderAutoStatusBox === 'function') {
-        renderAutoStatusBox(autoStatusData || { config: d.config, users: autoUiUsers });
-      }
-    }
-    if (okMsg) showToast(okMsg);
-    refreshAutoStatus(false);
-    return true;
-  } catch (e) {
-    showToast(e.message || '保存失败', 'err');
-    return false;
-  }
-}
-
-async function saveAutoCutoffDate() {
-  var el = document.getElementById('autoCutoffDate');
-  await _saveAutoPartial({ auto_cutoff_date: el ? el.value.trim() : '' });
-}
-
-async function toggleAutoSchedule() {
+function toggleAutoSchedule() {
+  // 只切换间隔下拉可用状态（本地草稿），定时开关本身由 saveAutoConfig 统一保存
   var toggle = document.getElementById('autoScheduleToggle');
   var sel = document.getElementById('autoIntervalSel');
-  var enabled = !!(toggle && toggle.checked);
-  if (sel) sel.disabled = !enabled;
-  var ok = await _saveAutoPartial({ auto_enabled: enabled });
-  if (!ok) {
-    if (toggle) toggle.checked = !enabled;
-    if (sel) sel.disabled = enabled;
-  }
-}
-
-async function saveAutoInterval() {
-  var sel = document.getElementById('autoIntervalSel');
-  var v = parseInt(sel ? sel.value : '30', 10);
-  if (!(v >= 5 && v <= 1440)) v = 30;
-  await _saveAutoPartial({ auto_interval: v });
+  if (sel) sel.disabled = !(toggle && toggle.checked);
 }
 
 function renderAutoStatusBox(d) {
@@ -270,7 +244,7 @@ function renderAutoUsers() {
     var liveTip = liveRec
       ? (liveSess.status === 'stopping' ? '正在停止录制；点击关闭自动录播' : '正在录制，可在直播录制中停止；点击关闭自动录播')
       : (liveOn ? '已开启自动录播，点击关闭' : '开启后该作者开播会自动录制');
-    var liveBtn = '<button class="au-live' + ((liveOn || liveRec) ? ' on' : '') + (liveRecDot ? ' rec' : '') + '" data-sec="' + escapeAttr(sec) + '" onclick="event.stopPropagation(); toggleLiveRecord(this.dataset.sec)" title="' +
+    var liveBtn = '<button class="au-live' + ((liveOn || liveRec) ? ' on' : '') + (liveRecDot ? ' rec' : '') + '" aria-pressed="' + (liveOn ? 'true' : 'false') + '" data-sec="' + escapeAttr(sec) + '" onclick="event.stopPropagation(); toggleLiveRecord(this.dataset.sec)" title="' +
       escapeAttr(liveTip) + '"><span class="au-live-dot" aria-hidden="true"></span>' + liveLabel + '</button>';
     var titleText = name + ' UID:' + sec + (healthTitle ? ' · ' + healthTitle : '');
     return '<div class="auto-up-item' + (enabled ? ' checked' : '') + '" data-sec="' + escapeAttr(sec) + '" onclick="toggleAutoUp(this.dataset.sec)" title="' + escapeAttr(titleText) + '">' +
@@ -297,29 +271,24 @@ async function unblockAutoUser(secUid) {
   }
 }
 
+
+function markAutoDraftDirty() {
+  autoUsersDraftDirty = true;
+  if (typeof markSettingsDirty === 'function') markSettingsDirty('autoModal');
+  if (typeof renderAutoUsers === 'function') renderAutoUsers();
+  if (typeof renderAutoStatusBox === 'function' && autoStatusData) {
+    renderAutoStatusBox(Object.assign({}, autoStatusData, { users: autoUiUsers }));
+  }
+}
+
 async function toggleLiveRecord(secUid) {
   secUid = String(secUid || '');
-  if (!secUid) return;
   var u = autoUiUsers.find(function (x) { return String(x.sec_uid) === secUid; });
   if (!u) return;
-  var target = !u.live_record;
-  try {
-    var d = await api('/api/auto/users', {
-      method: 'POST',
-      body: JSON.stringify({ action: 'live_record', sec_uid: secUid, enabled: target })
-    });
-    if (d && d.ok === false) throw new Error(d.error || '操作失败');
-    if (d && Array.isArray(d.users)) autoUiUsers = d.users;
-    else {
-      u.live_record = target;
-      autoUiUsers = autoUiUsers.slice();
-    }
-    if (autoStatusData) autoStatusData.users = autoUiUsers;
-    renderAutoUsers();
-    showToast(target ? '已开启自动录播' : '已关闭自动录播');
-  } catch (e) {
-    showToast(e.message || '操作失败', 'err');
-  }
+  // 自动录播开关改为草稿：只改本地列表，点「保存设置」后统一原子落库
+  u.live_record = !u.live_record;
+  markAutoDraftDirty();
+  showToast(u.live_record ? '已勾选自动录播（草稿），点「保存设置」后生效' : '已取消自动录播（草稿），点「保存设置」后生效', 'info');
 }
 
 function _updateAutoUpMore() {
@@ -351,7 +320,8 @@ function toggleAutoUpExpand() {
 async function toggleAutoUp(secUid) {
   var u = autoUiUsers.find(function (x) { return String(x.sec_uid) === String(secUid); });
   if (!u) return;
-  await toggleAutoUser(secUid, !(u.enabled !== false));
+  u.enabled = !(u.enabled !== false);
+  markAutoDraftDirty();
 }
 
 async function removeAutoUp(secUid) {
@@ -362,44 +332,9 @@ async function enableAllAutoUp() {
   if (!autoUiUsers.length) return;
   var allEnabled = autoUiUsers.every(function (u) { return u.enabled !== false; });
   var target = !allEnabled;
-  try {
-    for (var i = 0; i < autoUiUsers.length; i++) {
-      await api('/api/auto/users', {
-        method: 'POST',
-        body: JSON.stringify({ action: 'toggle', sec_uid: autoUiUsers[i].sec_uid, enabled: target })
-      });
-    }
-    await refreshAutoStatus(false);
-    showToast(target ? '已启用全部监控作者' : '已暂停全部监控作者');
-  } catch (e) {
-    showToast(e.message || '操作失败', 'err');
-  }
-}
-
-async function addAutoUpManually() {
-  var input = document.getElementById('autoUidInput');
-  var text = input ? input.value.trim() : '';
-  if (!text) { showToast('请输入 sec_uid 或主页链接', 'warn'); return; }
-  try {
-    showToast('正在解析作者信息…', 'info');
-    var d = await api('/api/user/resolve', { method: 'POST', body: JSON.stringify({ text: text }) });
-    var u = (d && d.user) || {};
-    if (!u.sec_uid) throw new Error('未解析到作者信息');
-    var r = await api('/api/auto/users', {
-      method: 'POST',
-      body: JSON.stringify({ action: 'add', sec_uid: u.sec_uid, nickname: u.nickname || '', avatar: u.avatar || '' })
-    });
-    if (r && r.ok === false) throw new Error(r.error || '添加失败');
-    if (r && Array.isArray(r.users)) autoUiUsers = r.users;
-    if (autoStatusData) autoStatusData.users = autoUiUsers;
-    if (input) input.value = '';
-    renderAutoUsers();
-    renderAutoStatusBox(autoStatusData || { config: {}, users: autoUiUsers });
-    if (typeof syncMonitorBtn === 'function') syncMonitorBtn();
-    showToast('已添加监控作者：' + (u.nickname || u.sec_uid));
-  } catch (e) {
-    showToast(e.message || '添加失败', 'err');
-  }
+  autoUiUsers.forEach(function (u) { u.enabled = target; });
+  markAutoDraftDirty();
+  showToast((target ? '已全部启用' : '已全部暂停') + '（草稿），点「保存设置」后生效');
 }
 
 function renderAutoLog(logs) {
@@ -407,7 +342,7 @@ function renderAutoLog(logs) {
   if (!box) return;
   logs = Array.isArray(logs) ? logs : [];
   if (!logs.length) {
-    box.innerHTML = '<div style="color:#6e7681;">暂无日志</div>';
+    box.innerHTML = '<div style="color:var(--text-sub);">暂无日志</div>';
     return;
   }
   var stick = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
@@ -450,35 +385,9 @@ async function clearAutoLog() {
   }
   if (autoStatusData) autoStatusData.log = [];
   var box = document.getElementById('autoLogBox');
-  if (box) box.innerHTML = '<div style="color:#6e7681;">暂无日志</div>';
+  if (box) box.innerHTML = '<div style="color:var(--text-sub);">暂无日志</div>';
 }
 
-async function toggleAutoUser(secUid, enabled) {
-  secUid = String(secUid || '');
-  if (!secUid) return;
-  try {
-    var d = await api('/api/auto/users', {
-      method: 'POST',
-      body: JSON.stringify({ action: 'toggle', sec_uid: secUid, enabled: !!enabled })
-    });
-    if (d && d.ok === false) throw new Error(d.error || '操作失败');
-    if (d && Array.isArray(d.users)) {
-      autoUiUsers = d.users;
-    } else {
-      autoUiUsers = autoUiUsers.map(function (u) {
-        return String(u.sec_uid) === secUid ? Object.assign({}, u, { enabled: !!enabled }) : u;
-      });
-    }
-    if (autoStatusData) autoStatusData.users = autoUiUsers;
-    renderAutoUsers();
-    renderAutoStatusBox(autoStatusData || { config: {}, users: autoUiUsers });
-    if (typeof syncMonitorBtn === 'function') syncMonitorBtn();
-    showToast(enabled ? '已启用监控' : '已暂停监控');
-  } catch (e) {
-    renderAutoUsers();
-    showToast(e.message || '操作失败', 'err');
-  }
-}
 
 async function removeAutoUser(secUid) {
   secUid = String(secUid || '');
@@ -486,35 +395,20 @@ async function removeAutoUser(secUid) {
   var found = autoUiUsers.find(function (u) { return String(u.sec_uid) === secUid; });
   var label = (found && found.nickname) ? found.nickname : '该作者';
   var ok = await askConfirm({
-    title: '移出监控',
+    title: '移出监控（草稿）',
     message: '确定把 ' + label + ' 移出自动监控列表吗？',
-    foot: '已下载的文件不受影响；可随时在作者主页重新点「+ 监控」。',
+    foot: '点「保存设置」后才正式移出；直接关闭弹窗则不会移除。已下载的文件不受影响。',
     okText: '移出',
     danger: true
   });
   if (!ok) return;
-  try {
-    var d = await api('/api/auto/users', {
-      method: 'POST',
-      body: JSON.stringify({ action: 'remove', sec_uid: secUid })
-    });
-    if (d && d.ok === false) throw new Error(d.error || '操作失败');
-    if (d && Array.isArray(d.users)) {
-      autoUiUsers = d.users;
-    } else {
-      autoUiUsers = autoUiUsers.filter(function (u) { return String(u.sec_uid) !== secUid; });
-    }
-    if (autoStatusData) autoStatusData.users = autoUiUsers;
-    renderAutoUsers();
-    renderAutoStatusBox(autoStatusData || { config: {}, users: autoUiUsers });
-    if (typeof syncMonitorBtn === 'function') syncMonitorBtn();
-    showToast('已移出监控');
-  } catch (e) {
-    showToast(e.message || '移除失败', 'err');
-  }
+  autoUiUsers = autoUiUsers.filter(function (u) { return String(u.sec_uid) !== secUid; });
+  markAutoDraftDirty();
+  showToast('已移出列表草稿，点「保存设置」后生效');
 }
 
-async function saveAutoConfig() {
+async function saveAutoConfig(opts) {
+  var silent = !!(opts && opts.silent);
   var g = function (id) { return document.getElementById(id); };
   var toggle = g('autoScheduleToggle');
   var intervalEl = g('autoIntervalSel');
@@ -522,32 +416,30 @@ async function saveAutoConfig() {
   if (!(interval >= 5 && interval <= 1440)) {
     showToast('检查间隔需为 5~1440 分钟', 'err');
     if (intervalEl) { try { intervalEl.focus(); } catch (e) {} }
-    return;
+    return false;
   }
   var cdEl = g('autoCutoffDate');
   var cdRaw = cdEl ? cdEl.value.trim() : '';
   if (cdRaw && !/^\d{4}-\d{2}-\d{2}$/.test(cdRaw)) {
     showToast('起始日期格式应为 YYYY-MM-DD', 'err');
-    return;
+    return false;
   }
   var cooldownEl = g('autoCooldown');
   var cooldownRaw = cooldownEl && cooldownEl.value.trim() !== '' ? parseInt(cooldownEl.value, 10) : 30;
   if (!(cooldownRaw >= 0 && cooldownRaw <= 10080)) {
     showToast('风控冷却需为 0~10080 分钟', 'err');
-    if (cooldownEl) { try { cooldownEl.focus(); } catch (e) {} }
-    return;
+    return false;
   }
   var batchEl = g('autoBatchLimit');
   var batchRaw = batchEl && batchEl.value.trim() !== '' ? parseInt(batchEl.value, 10) : 5;
   if (!(batchRaw >= 1 && batchRaw <= 50)) {
     showToast('每轮提交上限需为 1~50 个', 'err');
-    if (batchEl) { try { batchEl.focus(); } catch (e) {} }
-    return;
+    return false;
   }
   var notify = ((g('autoNotifyUrls') || {}).value || '').trim();
   if (notify && !/^https?:\/\//i.test(notify)) {
     showToast('完成通知需以 http:// 或 https:// 开头', 'err');
-    return;
+    return false;
   }
   var payload = {
     auto_enabled: !!(toggle && toggle.checked),
@@ -555,36 +447,52 @@ async function saveAutoConfig() {
     auto_cutoff_date: cdRaw,
     auto_cooldown_minutes: cooldownRaw,
     auto_batch_limit: batchRaw,
-    wecom_webhook: notify
+    wecom_webhook: notify,
+    users: autoUiUsers
   };
   var btn = g('autoSaveBtn');
   if (btn) { btn.disabled = true; btn.textContent = '保存中…'; }
   try {
     var d = await api('/api/auto/config', { method: 'POST', body: JSON.stringify(payload) });
-    if (d && d.ok === false) throw new Error(d.error || '保存失败');
-    if (d && d.config) {
+    if (!d || d.ok === false) throw new Error((d && d.error) || '保存失败');
+    if (d.users) autoUiUsers = d.users.slice();
+    if (d.config) {
       if (autoStatusData) autoStatusData.config = d.config;
       fillAutoForm(d.config);
       autoFormFilled = true;
-      if (typeof renderAutoStatusBox === 'function') renderAutoStatusBox(autoStatusData || { config: d.config, users: autoUiUsers });
     }
-    showToast('自动监控设置已保存');
-    refreshAutoStatus(false);
+    autoUsersDraftDirty = false;
+    if (typeof clearSettingsDirty === 'function') clearSettingsDirty('autoModal');
+    if (typeof renderAutoUsers === 'function') renderAutoUsers();
+    if (typeof renderAutoStatusBox === 'function') renderAutoStatusBox(autoStatusData || { config: d.config, users: autoUiUsers });
+    if (!silent) showToast('自动监控设置已保存');
+    return true;
   } catch (e) {
-    showToast(e.message || '保存失败', 'err');
+    showToast(e.message || '保存失败（草稿已保留，可修改后重试）', 'err');
+    return false;
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = '保存设置'; }
+    if (typeof isSettingsDirty === 'function' && isSettingsDirty('autoModal')) markSettingsDirty('autoModal');
   }
 }
 
 async function autoCheckNow() {
   var btn = document.getElementById('autoCheckBtn');
-  if (btn) { btn.disabled = true; btn.textContent = '检查中…'; }
+  var _dirty = autoUsersDraftDirty || (typeof isSettingsDirty === 'function' && isSettingsDirty('autoModal'));
+  if (btn) { btn.disabled = true; btn.textContent = _dirty ? '保存并检查…' : '检查中…'; }
   try {
+    if (_dirty) {
+      // 有未保存草稿：先自动原子保存，成功后再按眼前配置立即检查；失败则不执行检查
+      var ok = await saveAutoConfig({ silent: true });
+      if (!ok) {
+        showToast('草稿保存失败，未执行本次检查（草稿已保留）', 'warn');
+        return;
+      }
+    }
     var d = await api('/api/auto/check', { method: 'POST', body: JSON.stringify({}) });
     if (d && d.ok === false) throw new Error(d.error || '检查失败');
     var started = !(d && d.started === false);
-    showToast(started ? '已开始检查，稍后查看结果' : '监控任务正在运行中', started ? 'ok' : 'warn');
+    showToast(started ? (_dirty ? '已保存并开始检查' : '已开始检查，稍后查看结果') : '监控任务正在运行中', started ? 'ok' : 'warn');
     refreshAutoStatus(false);
     setTimeout(function () { refreshAutoStatus(false); }, 1500);
   } catch (e) {

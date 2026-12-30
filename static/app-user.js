@@ -872,10 +872,8 @@ async function loadUserPage(page, trigger) {
 }
 
 async function doUserSearch(text) {
-  var btn = document.getElementById('searchBtn');
   var seq = ++searchSeq;
   var content = document.getElementById('content');
-  if (btn) { btn.disabled = true; btn.textContent = '搜索中...'; }
   var tabsEl = document.getElementById('tabs');
   if (tabsEl) tabsEl.classList.add('hidden');
   var card = document.getElementById('userCard');
@@ -916,8 +914,6 @@ async function doUserSearch(text) {
         '<div class="empty-hint">请检查链接是否有效、作者是否公开</div></div>';
     }
     showToast(e.message || '加载作者主页失败', 'err');
-  } finally {
-    if (seq === searchSeq && btn) { btn.disabled = false; btn.textContent = '搜索'; }
   }
 }
 
@@ -952,8 +948,6 @@ function applyUserHome(user, seq) {
 async function openUserBySecUid(sec_uid) {
   sec_uid = String(sec_uid || '').trim();
   if (!sec_uid) return;
-  var btn = document.getElementById('searchBtn');
-  if (btn) { btn.disabled = true; btn.textContent = '搜索中...'; }
   var seq = ++searchSeq;
   var content = document.getElementById('content');
   if (content) content.innerHTML = '<div class="loading"><div class="spinner"></div>正在加载作者主页…</div>';
@@ -997,5 +991,4 @@ async function openUserBySecUid(sec_uid) {
   }
   if (seq !== searchSeq) return;
   await loadUserPage(1);
-  if (seq === searchSeq && btn) { btn.disabled = false; btn.textContent = '搜索'; }
 }

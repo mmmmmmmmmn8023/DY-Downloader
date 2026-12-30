@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import errno
 import os
+import re
+import secrets
 import shutil
 import threading
 import time
 import uuid
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import quote
 
 from curl_cffi import requests as cffi_requests
 
@@ -21,6 +25,336 @@ DATA_DIR = os.path.abspath(os.environ.get("DY_DATA_DIR") or os.path.join(BASE_DI
 DOWNLOAD_DIR = os.path.abspath(os.environ.get("DY_DOWNLOAD_DIR") or os.path.join(BASE_DIR, "downloads"))
 MIN_FREE_BYTES = 200 * 1024 * 1024
 MAX_CONCURRENT_CAP = 8
+LOCAL_CONCURRENT_CAP = 2
+LOCAL_STAGE_ROOT = os.path.join(DATA_DIR, ".local_stage")
+
+_LOCAL_ALLOWED_EXT = frozenset({
+    ".mp4", ".flv", ".mov", ".jpg", ".jpeg", ".png", ".gif", ".webp", ".txt",
+})
+_LOCAL_MIME = {
+    ".mp4": "video/mp4", ".flv": "video/x-flv", ".mov": "video/quicktime",
+    ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+    ".gif": "image/gif", ".webp": "image/webp", ".txt": "text/plain; charset=utf-8",
+    ".zip": "application/zip",
+}
+_LOCAL_TICKET_TTL = 1800
+_LOCAL_IDLE_CLEAN_S = 1800
+_LOCAL_HARD_AGE_S = 6 * 3600
+_LOCAL_TASK_ID_RE = re.compile(r"^[0-9a-f]{8,32}$")
+
+
+def _parse_range_header(raw, size):
+    if not raw:
+        return 0, max(0, size - 1), False
+    m = re.fullmatch(r"bytes=(\d*)-(\d*)", str(raw).strip())
+    if not m or size <= 0:
+        return None
+    a, b = m.group(1), m.group(2)
+    if not a and not b:
+        return None
+    if not a:
+        suffix = int(b)
+        if suffix <= 0:
+            return None
+        start = max(0, size - suffix)
+        end = size - 1
+    else:
+        start = int(a)
+        end = int(b) if b else size - 1
+        end = min(end, size - 1)
+    if start < 0 or start > end or start >= size:
+        return None
+    return start, end, True
+
+
+def _disposition_header(filename):
+    ext = os.path.splitext(filename or "")[1] or ".bin"
+    ascii_base = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.splitext(filename or "")[0]).strip("._")
+    ascii_name = (ascii_base[:80] or "download") + re.sub(r"[^A-Za-z0-9.]", "", ext).lower()
+    return 'attachment; filename="%s"; filename*=UTF-8\'\'%s' % (
+        ascii_name, quote(filename or "download", safe=""))
+
+
+class LocalStageRelay:
+    """「下载到本地」暂存与浏览器回传：独立目录、票据鉴权、Range 支持、传完即删。"""
+
+    def __init__(self, stage_root):
+        self.stage_root = os.path.abspath(stage_root)
+        self._lock = threading.RLock()
+        self._tickets = {}
+        self._gc_stop = threading.Event()
+        self._gc_thread = None
+
+    def _task_dir(self, task_id):
+        tid = str(task_id or "")
+        if not _LOCAL_TASK_ID_RE.fullmatch(tid):
+            return None
+        root_real = os.path.realpath(self.stage_root)
+        candidate = os.path.join(root_real, tid)
+        if os.path.dirname(os.path.realpath(candidate)) != root_real:
+            return None
+        return candidate
+
+    def _safe_rmtree(self, task_id):
+        d = self._task_dir(task_id)
+        if not d:
+            return False
+        shutil.rmtree(d, ignore_errors=True)
+        return True
+
+    def cleanup_task(self, task_id):
+        with self._lock:
+            tid = str(task_id or "")
+            for tk in [k for k, v in self._tickets.items() if v.get("task_id") == tid]:
+                self._tickets.pop(tk, None)
+        self._safe_rmtree(task_id)
+
+    def cleanup_startup(self):
+        try:
+            os.makedirs(self.stage_root, exist_ok=True)
+            names = os.listdir(self.stage_root)
+        except OSError:
+            return
+        for name in names:
+            if _LOCAL_TASK_ID_RE.fullmatch(name):
+                self._safe_rmtree(name)
+
+    def collect_files(self, task_id, files_hint=None):
+        task_dir = self._task_dir(task_id)
+        if not task_dir or not os.path.isdir(task_dir):
+            return []
+        root_real = os.path.realpath(task_dir)
+        candidates = []
+        if isinstance(files_hint, (list, tuple)):
+            candidates = [p for p in files_hint if isinstance(p, str)]
+        else:
+            for dp, _, fns in os.walk(task_dir):
+                for fn in fns:
+                    if fn.startswith(".") or fn.startswith("_ffmpeg_"):
+                        continue
+                    if fn in ("__bundle.zip", "__bundle.zip.tmp"):
+                        continue
+                    candidates.append(os.path.join(dp, fn))
+        out = []
+        seen = set()
+        for p in sorted(candidates):
+            if os.path.basename(p).startswith("_ffmpeg_"):
+                continue
+            if os.path.splitext(p)[1].lower() not in _LOCAL_ALLOWED_EXT:
+                continue
+            real = os.path.realpath(p)
+            if not real.startswith(root_real + os.sep):
+                continue
+            if not os.path.isfile(real) or real in seen:
+                continue
+            seen.add(real)
+            out.append(real)
+        return out
+
+    def _build_zip(self, task_dir, files, title):
+        zip_path = os.path.join(task_dir, "__bundle.zip")
+        tmp_path = zip_path + ".tmp"
+        try:
+            z_mtime = os.path.getmtime(zip_path) if os.path.isfile(zip_path) else 0
+            fresh = z_mtime and all(os.path.getmtime(f) <= z_mtime for f in files)
+            if not fresh:
+                with zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as zf:
+                    for f in files:
+                        arc = os.path.relpath(f, task_dir).replace(os.sep, "/")
+                        zf.write(f, arcname=arc)
+                os.replace(tmp_path, zip_path)
+        finally:
+            if os.path.isfile(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+        clean_title = re.sub(r'[\\/:*?"<>|\r\n\x00]+', "_", str(title or "")).strip()[:60]
+        name = (clean_title or "本地文件-" + task_dir.rsplit(os.sep, 1)[-1][:8]) + ".zip"
+        return zip_path, name
+
+    def prepare(self, task_id, title="", files_hint=None):
+        task_dir = self._task_dir(task_id)
+        if not task_dir:
+            return {"ok": False, "expired": True, "error": "本地暂存目录无效"}
+        files = self.collect_files(task_id, files_hint)
+        if not files:
+            return {"ok": False, "expired": True,
+                    "error": "本地暂存文件已清理或不存在，请重新下载"}
+        try:
+            if len(files) == 1:
+                serve_path, filename, mode = files[0], os.path.basename(files[0]), "file"
+            else:
+                serve_path, filename = self._build_zip(task_dir, files, title)
+                mode = "zip"
+        except Exception as e:
+            return {"ok": False, "error": "打包本地文件失败：%s" % str(e)[:120]}
+        ticket = secrets.token_urlsafe(24)
+        now = time.time()
+        entry = {
+            "task_id": str(task_id), "task_dir": task_dir, "path": serve_path,
+            "filename": filename, "created": now, "last_touch": now,
+            "expires": now + _LOCAL_TICKET_TTL, "uses": 200, "refs": 0, "done": False,
+        }
+        with self._lock:
+            self._tickets[ticket] = entry
+        return {"ok": True, "url": "/api/local_dl?ticket=" + quote(ticket, safe=""),
+                "mode": mode, "name": filename, "count": len(files)}
+
+    def _release_ref(self, entry, completed):
+        task_id = entry["task_id"]
+        remove_dir = False
+        with self._lock:
+            entry["refs"] = max(0, int(entry.get("refs") or 0) - 1)
+            entry["last_touch"] = time.time()
+            if completed:
+                entry["done"] = True
+            group = [v for v in self._tickets.values() if v.get("task_id") == task_id]
+            any_reader = any(v.get("refs", 0) > 0 for v in group)
+            any_done = any(v.get("done") for v in group)
+            if not any_reader and any_done:
+                for tk in [k for k, v in self._tickets.items() if v.get("task_id") == task_id]:
+                    self._tickets.pop(tk, None)
+                remove_dir = True
+        if remove_dir:
+            self._safe_rmtree(task_id)
+
+    def serve(self, handler, params):
+        def _qp(name):
+            v = (params or {}).get(name)
+            if isinstance(v, (list, tuple)):
+                return v[0] if v else ""
+            return v or ""
+
+        ticket = str(_qp("ticket") or "").strip()
+        now = time.time()
+        entry = None
+        with self._lock:
+            e = self._tickets.get(ticket)
+            if e and now >= e.get("expires", 0):
+                self._tickets.pop(ticket, None)
+                e = None
+            if e and int(e.get("uses") or 0) > 0:
+                e["uses"] -= 1
+                e["refs"] = int(e.get("refs") or 0) + 1
+                e["last_touch"] = now
+                entry = e
+        if entry is None:
+            try:
+                handler._json({"ok": False, "error": "下载链接已过期或已被使用完，请重新获取"}, 410)
+            except Exception:
+                pass
+            return
+
+        completed = False
+        try:
+            serve_path = entry["path"]
+            task_dir_real = os.path.realpath(entry["task_dir"])
+            real = os.path.realpath(serve_path)
+            if (os.path.dirname(task_dir_real) != os.path.realpath(self.stage_root)
+                    or not real.startswith(task_dir_real + os.sep)
+                    or not os.path.isfile(real)):
+                handler._json({"ok": False, "error": "本地暂存文件已清理，请重新下载"}, 410)
+                return
+            size = os.path.getsize(real)
+            rng = _parse_range_header(handler.headers.get("Range"), size)
+            if rng is None:
+                handler.close_connection = True
+                handler.send_response(416)
+                handler.send_header("Content-Range", "bytes */%d" % size)
+                handler.send_header("Content-Length", "0")
+                handler.send_header("Connection", "close")
+                handler.end_headers()
+                return
+            start, end, is_range = rng
+            length = max(0, end - start + 1)
+            ext = os.path.splitext(real)[1].lower()
+            ct = _LOCAL_MIME.get(ext, "application/octet-stream")
+            handler.close_connection = True
+            handler.send_response(206 if is_range else 200)
+            handler.send_header("Content-Type", ct)
+            handler.send_header("Content-Length", str(length))
+            handler.send_header("Accept-Ranges", "bytes")
+            handler.send_header("Content-Disposition", _disposition_header(entry["filename"]))
+            handler.send_header("Cache-Control", "private, no-store")
+            handler.send_header("X-Accel-Buffering", "no")
+            handler.send_header("X-Content-Type-Options", "nosniff")
+            handler.send_header("Connection", "close")
+            if is_range:
+                handler.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
+            handler.end_headers()
+            try:
+                handler.connection.settimeout(60)
+            except Exception:
+                pass
+            sent = 0
+            with open(real, "rb") as f:
+                f.seek(start)
+                remaining = length
+                while remaining > 0:
+                    chunk = f.read(min(262144, remaining))
+                    if not chunk:
+                        break
+                    handler.wfile.write(chunk)
+                    remaining -= len(chunk)
+                    sent += len(chunk)
+            # 仅完整文件（200）写满才清理暂存；部分 Range（206）完成后保留供后续分段/续传。
+            completed = (not is_range and sent == length)
+        except Exception:
+            completed = False
+        finally:
+            self._release_ref(entry, completed)
+
+    def start_gc(self):
+        with self._lock:
+            if self._gc_thread is not None:
+                return
+            self._gc_stop.clear()
+            t = threading.Thread(target=self._gc_loop, name="dydl-local-stage-gc", daemon=True)
+            self._gc_thread = t
+            t.start()
+
+    def stop_gc(self):
+        self._gc_stop.set()
+
+    def _sweep_once(self):
+        now = time.time()
+        to_remove = []
+        with self._lock:
+            by_task = {}
+            for tk, v in self._tickets.items():
+                if now >= v.get("expires", 0) and v.get("refs", 0) == 0:
+                    self._tickets.pop(tk, None)
+                    continue
+                by_task.setdefault(v.get("task_id"), []).append(v)
+            for tid, entries in by_task.items():
+                if not tid or any(v.get("refs", 0) > 0 for v in entries):
+                    continue
+                last_touch = max(v.get("last_touch", 0) for v in entries)
+                created = min(v.get("created", now) for v in entries)
+                if now - last_touch > _LOCAL_IDLE_CLEAN_S or now - created > _LOCAL_HARD_AGE_S:
+                    for tk in [k for k, v in self._tickets.items() if v.get("task_id") == tid]:
+                        self._tickets.pop(tk, None)
+                    to_remove.append(tid)
+            active_tids = {v.get("task_id") for v in self._tickets.values()}
+        try:
+            for name in os.listdir(self.stage_root):
+                if not _LOCAL_TASK_ID_RE.fullmatch(name) or name in active_tids:
+                    continue
+                d = self._task_dir(name)
+                if d and now - os.path.getmtime(d) > _LOCAL_IDLE_CLEAN_S:
+                    to_remove.append(name)
+        except OSError:
+            pass
+        for tid in set(to_remove):
+            self._safe_rmtree(tid)
+
+    def _gc_loop(self):
+        while not self._gc_stop.wait(30.0):
+            try:
+                self._sweep_once()
+            except Exception:
+                pass
 
 
 def _move_into(src, dest):
@@ -427,11 +761,16 @@ class DownloadManager:
         self._done_callbacks = {}
         self._pending_run = set()  # 已入队但 _run 尚未取出的 task_id，防清理误删取消事件
         self.finished_hook = None
+        self.local_cleaner = None
         self._version_seq = int(time.time() * 1000)
         self._executor = ThreadPoolExecutor(max_workers=MAX_CONCURRENT_CAP + 2,
                                             thread_name_prefix="dydl")
+        self._local_executor = ThreadPoolExecutor(max_workers=LOCAL_CONCURRENT_CAP,
+                                                  thread_name_prefix="dydl-local")
         self._gate_cv = threading.Condition()
         self._running = 0
+        self._local_gate_cv = threading.Condition()
+        self._local_running = 0
 
     # ---------------------------- 任务表 ----------------------------
     def _set(self, task_id, **kw):
@@ -447,14 +786,32 @@ class DownloadManager:
             t = self._tasks.get(task_id)
             return dict(t) if t else None
 
-    def find_active(self, aweme_id):
+    def find_active(self, aweme_id, target=None):
         aid = str(aweme_id or "")
         if not aid:
             return None
         with self._lock:
             for t in self._tasks.values():
-                if t.get("aweme_id") == aid and t.get("status") in ("queued", "downloading"):
-                    return dict(t)
+                if t.get("aweme_id") != aid or t.get("status") not in ("queued", "downloading"):
+                    continue
+                if target is not None:
+                    t_target = "local" if t.get("target") == "local" else "server"
+                    want_target = "local" if target == "local" else "server"
+                    if t_target != want_target:
+                        continue
+                return dict(t)
+        return None
+
+    def get_task(self, task_id):
+        return self._get(task_id)
+
+    def _clean_local_stage(self, task_id):
+        fn = self.local_cleaner
+        if callable(fn):
+            try:
+                fn(task_id)
+            except Exception:
+                pass
         return None
 
     @staticmethod
@@ -485,12 +842,13 @@ class DownloadManager:
         return bool(item.get("video_urls") or item.get("images"))
 
     def submit(self, source_url, item=None, restored=False, task_id=None, source="",
-               on_done=None, aweme_id="", monitor_sec_uid=""):
+               on_done=None, aweme_id="", monitor_sec_uid="", target="server"):
         task_id = str(task_id or uuid.uuid4().hex[:12])
         now = time.time()
         item = item or {}
         src = normalize_source(source or item.get("_source") or "")
         auto_sec = str(monitor_sec_uid or item.get("monitor_sec_uid") or "").strip()
+        target = "local" if target == "local" else "server"
         task = {
             "task_id": task_id,
             "source_url": str(source_url or ""),
@@ -509,6 +867,7 @@ class DownloadManager:
             "restored": bool(restored),
             "source": src,
             "monitor_sec_uid": auto_sec,
+            "target": target,
             "_item": item or None,
         }
         with self._lock:
@@ -519,10 +878,15 @@ class DownloadManager:
             if callable(on_done):
                 self._done_callbacks[task_id] = on_done
         try:
-            db.queue_add(task_id, task["source_url"], self._queue_payload(task, item))
+            # 本地转存不进 download_queue（重启不恢复），使用独立线程池与并发槽
+            if target != "local":
+                db.queue_add(task_id, task["source_url"], self._queue_payload(task, item))
             with self._lock:
                 self._pending_run.add(task_id)
-            self._executor.submit(self._run, task_id)
+            if target == "local":
+                self._local_executor.submit(self._run, task_id)
+            else:
+                self._executor.submit(self._run, task_id)
         except Exception:
             with self._lock:
                 self._tasks.pop(task_id, None)
@@ -537,7 +901,7 @@ class DownloadManager:
         return self.public_task(task_id)
 
     def submit_checked(self, source_url, item=None, source="", on_done=None,
-                       aweme_id="", monitor_sec_uid="", force=False):
+                       aweme_id="", monitor_sec_uid="", force=False, target="server"):
         """原子地检查历史/活跃任务后入队，返回 (task, status)。
 
         status: submitted / downloaded / active。检查与入队在同一把锁内完成，
@@ -545,27 +909,31 @@ class DownloadManager:
         """
         item = item or {}
         aid = str(aweme_id or item.get("aweme_id") or "").strip()
+        target = "local" if target == "local" else "server"
         with self._lock:
-            if aid and not force:
+            if aid and not force and target != "local":
                 try:
                     if db.history_get(aid):
                         return None, "downloaded"
                 except Exception:
                     pass
             if aid:
-                active = self.find_active(aid)
+                active = self.find_active(aid, target=target)
                 if active:
                     return active, "active"
             task = self.submit(source_url, item, source=source, on_done=on_done,
-                               aweme_id=aweme_id, monitor_sec_uid=monitor_sec_uid)
+                               aweme_id=aweme_id, monitor_sec_uid=monitor_sec_uid,
+                               target=target)
             return task, "submitted"
 
     def public_task(self, task_id):
         t = self._get(task_id)
         if not t:
             return None
+        is_local = t.get("target") == "local"
         return {
             "task_id": t["task_id"],
+            "target": "local" if is_local else "server",
             "aweme_id": t.get("aweme_id") or "",
             "kind": t.get("kind") or "",
             "title": t.get("title") or "",
@@ -575,7 +943,7 @@ class DownloadManager:
             "progress": int(t.get("progress") or 0),
             "message": t.get("message") or "",
             "error_code": t.get("error_code") or "",
-            "files": list(t.get("files") or []),
+            "files": [] if is_local else list(t.get("files") or []),
             "created_at": t.get("created_at") or 0,
             "finished_at": t.get("finished_at") or 0,
             "_v": int(t.get("_v") or 0),
@@ -638,13 +1006,18 @@ class DownloadManager:
 
     def clear_finished(self):
         removed = 0
+        removed_local = []
         with self._lock:
             for tid in list(self._tasks):
                 if self._tasks[tid].get("status") in ("done", "error", "cancelled"):
+                    if self._tasks[tid].get("target") == "local":
+                        removed_local.append(tid)
                     self._tasks.pop(tid, None)
                     if tid not in self._pending_run:
                         self._cancel_events.pop(tid, None)
                     removed += 1
+        for tid in removed_local:
+            self._clean_local_stage(tid)
         return removed
 
     def remove_finished(self, task_id):
@@ -659,10 +1032,13 @@ class DownloadManager:
             if task_id not in self._pending_run:
                 self._cancel_events.pop(task_id, None)
                 self._done_callbacks.pop(task_id, None)
+        was_local = t.get("target") == "local"
         try:
             db.queue_remove(task_id)
         except Exception:
             pass
+        if was_local:
+            self._clean_local_stage(task_id)
         return True, ""
 
     def _prune_finished(self, max_total=300, keep=150):
@@ -719,22 +1095,25 @@ class DownloadManager:
                 return None, "任务不存在或无法重试"
             if t.get("status") in ("queued", "downloading"):
                 return self.public_task(task_id), ""
+            target = "local" if t.get("target") == "local" else "server"
             aid = self._task_aweme_id(t)
             if aid:
+                if target != "local":
+                    try:
+                        if db.history_get(aid):
+                            return None, "该作品已下载过，无需重试"
+                    except Exception:
+                        pass
                 try:
-                    if db.history_get(aid):
-                        return None, "该作品已下载过，无需重试"
-                except Exception:
-                    pass
-                try:
-                    if self.find_active(aid):
+                    if self.find_active(aid, target=target):
                         return None, "该作品正在下载中，请稍候"
                 except Exception:
                     pass
             auto_sec = str(t.get("monitor_sec_uid") or "").strip()
             task = self.submit(t["source_url"], None, restored=True,
                                source=t.get("source") or "", on_done=on_done,
-                               aweme_id=aid, monitor_sec_uid=auto_sec)
+                               aweme_id=aid, monitor_sec_uid=auto_sec,
+                               target=target)
             return task, ""
 
     def restore_pending(self, on_done_factory=None):
@@ -777,6 +1156,17 @@ class DownloadManager:
     # ---------------------------- 执行 ----------------------------
     def _acquire_slot(self, task_id):
         ev = self._cancel_events.get(task_id)
+        t0 = self._get(task_id) or {}
+        if t0.get("target") == "local":
+            while True:
+                if ev is not None and ev.is_set():
+                    raise DownloadCancelled()
+                with self._local_gate_cv:
+                    if self._local_running < LOCAL_CONCURRENT_CAP:
+                        self._local_running += 1
+                        return
+                    self._local_gate_cv.wait(0.5)
+            return
         while True:
             if ev is not None and ev.is_set():
                 raise DownloadCancelled()
@@ -790,7 +1180,13 @@ class DownloadManager:
                     return
                 self._gate_cv.wait(0.5)
 
-    def _release_slot(self):
+    def _release_slot(self, task_id):
+        t0 = self._get(task_id) or {}
+        if t0.get("target") == "local":
+            with self._local_gate_cv:
+                self._local_running = max(0, self._local_running - 1)
+                self._local_gate_cv.notify_all()
+            return
         with self._gate_cv:
             self._running = max(0, self._running - 1)
             self._gate_cv.notify_all()
@@ -808,6 +1204,8 @@ class DownloadManager:
             if ev.is_set():
                 raise DownloadCancelled()
             task = self._get(task_id) or {}
+            is_local = task.get("target") == "local"
+            local_root = os.path.join(LOCAL_STAGE_ROOT, task_id) if is_local else ""
             self._set(task_id, status="downloading", progress=2, message="解析作品…")
             cfg = db.get_config()
             source_url = task.get("source_url") or ""
@@ -828,7 +1226,8 @@ class DownloadManager:
                       kind=item.get("kind") or "", title=item.get("title") or "",
                       author=item.get("author") or "", cover=item.get("cover") or "")
             try:
-                files = self._download_item(task_id, item, cfg, ev, source=source_kind)
+                files = self._download_item(task_id, item, cfg, ev, source=source_kind,
+                                            root_dir=local_root)
             except ExpiredMediaError:
                 # 媒体直链过期：重新解析一次再试
                 self._set(task_id, message="媒体链接过期，重新解析…", progress=5)
@@ -839,7 +1238,8 @@ class DownloadManager:
                 self._set(task_id, aweme_id=item2.get("aweme_id") or "",
                           kind=item2.get("kind") or "", title=item2.get("title") or "",
                           author=item2.get("author") or "", cover=item2.get("cover") or "")
-                files = self._download_item(task_id, item2, cfg, ev, source=source_kind)
+                files = self._download_item(task_id, item2, cfg, ev, source=source_kind,
+                                            root_dir=local_root)
                 item = item2
             if ev.is_set():
                 for _p in files:
@@ -849,23 +1249,26 @@ class DownloadManager:
                     except OSError:
                         pass
                 raise DownloadCancelled()
-            _hist_err = None
-            for _h_attempt in range(3):
-                try:
-                    db.history_add(item, files)
-                    _hist_err = None
-                    break
-                except Exception as _he:
-                    _hist_err = _he
-                    if _h_attempt < 2:
-                        time.sleep(0.4 * (_h_attempt + 1))
-            if _hist_err is not None:
-                raise RuntimeError("文件已保存，但写入下载历史失败：%s" % str(_hist_err)[:160])
+            if not is_local:
+                _hist_err = None
+                for _h_attempt in range(3):
+                    try:
+                        db.history_add(item, files)
+                        _hist_err = None
+                        break
+                    except Exception as _he:
+                        _hist_err = _he
+                        if _h_attempt < 2:
+                            time.sleep(0.4 * (_h_attempt + 1))
+                if _hist_err is not None:
+                    raise RuntimeError("文件已保存，但写入下载历史失败：%s" % str(_hist_err)[:160])
             n = len(files)
             if item.get("kind") == "image":
                 msg = "下载完成（图文 %d 张）" % len(item.get("images") or [])
             else:
                 msg = "下载完成（视频）"
+            if is_local:
+                msg = "已准备完成，正在保存到本机"
             self._set(task_id, status="done", progress=100, message=msg,
                       files=files, finished_at=time.time())
             final_status, final_message = "done", msg
@@ -882,8 +1285,12 @@ class DownloadManager:
             self._log("error", "任务 %s 失败：%s" % (task_id, msg[:200]))
         finally:
             if acquired:
-                self._release_slot()
+                self._release_slot(task_id)
             db.queue_remove(task_id)
+            _cur_t = self._get(task_id) or {}
+            _is_local = _cur_t.get("target") == "local"
+            if _is_local and final_status != "done":
+                self._clean_local_stage(task_id)
             with self._lock:
                 cb = self._done_callbacks.pop(task_id, None)
             if cb is not None:
@@ -892,7 +1299,7 @@ class DownloadManager:
                 except Exception as e:
                     self._log("warn", "任务 %s 完成回调异常：%s" % (task_id, str(e)[:160]))
             hook = self.finished_hook
-            if callable(hook):
+            if callable(hook) and not _is_local:
                 try:
                     hook(self.public_task(task_id))
                 except Exception as e:
@@ -930,8 +1337,8 @@ class DownloadManager:
                 pass
         return "未知UID"
 
-    def _download_item(self, task_id, item, cfg, ev, source=""):
-        base = get_download_base(cfg)
+    def _download_item(self, task_id, item, cfg, ev, source="", root_dir=""):
+        base = root_dir or get_download_base(cfg)
         try:
             base = os.path.join(base, account.get_account_name(cfg))
         except Exception:

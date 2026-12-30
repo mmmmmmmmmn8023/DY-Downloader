@@ -282,9 +282,21 @@ function selfCardHtml(it, source) {
     ? '<span class="coop-tag" title="' + escapeAttr('主作者：' + author + '\n共创作者：' + (coNames.join('、') || '-')) + '">共创</span>'
     : '';
   var cover = it.cover ? thumbUrl(it.cover) : '';
+  // 视频作品与动态卡一致：注册播放地址到 dydVideoById 并提供封面左下角播放按钮（右下角留给时长角标）
+  var playBtnHtml = '';
+  if (kind === 'video' && id) {
+    (window.dydVideoById = window.dydVideoById || {})[id] = {
+      urls: Array.isArray(it.video_urls) ? it.video_urls.slice() : [],
+      title: title,
+      cover: it.preview_cover || it.cover || ''
+    };
+    if (cover) {
+      playBtnHtml = '<button type="button" class="dy-play-btn" onclick="event.stopPropagation();openDydVideo(this.closest(\'.self-card\').dataset.id)" aria-label="播放视频" title="播放视频"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor"/></svg></button>';
+    }
+  }
   var imgHtml = cover
     ? '<img class="sc-cover" loading="lazy" src="' + escapeAttr(cover) + '" alt="' + escapeAttr(title) + '" onerror="thumbError(this,\'fade25\')">'
-    : '<div class="sc-cover" style="display:flex;align-items:center;justify-content:center;color:#6e7681;font-size:12px;">无封面</div>';
+    : '<div class="sc-cover" style="display:flex;align-items:center;justify-content:center;color:var(--text-sub);font-size:12px;">无封面</div>';
   var badge;
   if (kind === 'image') {
     var n = (it.images && it.images.length) ? it.images.length : 0;
@@ -292,14 +304,15 @@ function selfCardHtml(it, source) {
   } else {
     badge = (typeof fmtDuration === 'function' && it.duration_sec) ? fmtDuration(it.duration_sec) : '视频';
   }
-  var link = it.share_url || it.source_url || '';
+  var link = typeof safeHttpUrl === 'function' ? safeHttpUrl(it.share_url || it.source_url || '') : String(it.share_url || it.source_url || '');
   var isDl = !!(id && ((typeof downloadedSet !== 'undefined' && downloadedSet.has(id)) || it.downloaded));
+  var isLocal = typeof isLocalDownloadMode === 'function' && isLocalDownloadMode();
   var direct = link ? '<a class="btn-direct" href="' + escapeAttr(link) + '" target="_blank" rel="noopener">直达</a>' : '';
   var dlBtn = '';
-  if (isDl) {
+  if (isDl && !isLocal) {
     dlBtn = '<button class="btn-download downloaded" disabled>已下载</button>';
   } else if (link) {
-    dlBtn = '<button class="btn-download" data-url="' + escapeAttr(link) + '" data-id="' + escapeAttr(id) + '" data-source="' + escapeAttr(source || '') + '" onclick="selfGoDownload(this.dataset.url, this.dataset.source, this.dataset.id)">下载</button>';
+    dlBtn = '<button class="btn-download" title="' + escapeAttr(isDl ? '服务器已下载过，点此保存到当前设备' : '') + '" data-url="' + escapeAttr(link) + '" data-id="' + escapeAttr(id) + '" data-source="' + escapeAttr(source || '') + '" onclick="selfGoDownload(this.dataset.url, this.dataset.source, this.dataset.id)">' + '下载</button>';
   }
   var awemeType = (it.aweme_type !== undefined && it.aweme_type !== null && String(it.aweme_type) !== '')
     ? String(it.aweme_type) : (kind === 'image' ? '68' : '0');
@@ -320,7 +333,7 @@ function selfCardHtml(it, source) {
   // 操作栏统一顺序：收藏作者 → 移除 → 直达 → 下载，与 BLD 保持一致
   var actions = (favBtn || removeBtn || direct || dlBtn) ? (favBtn + removeBtn + direct + dlBtn) : '';
   return '<div class="self-card" data-id="' + escapeAttr(id) + '">' +
-    '<div class="sc-cover-wrap">' + imgHtml + '<span class="sc-duration">' + escapeHtml(badge) + '</span></div>' +
+    '<div class="sc-cover-wrap">' + imgHtml + playBtnHtml + '<span class="sc-duration">' + escapeHtml(badge) + '</span></div>' +
     '<div class="sc-body">' +
       '<div class="sc-title" title="' + escapeAttr(title) + '">' + escapeHtml(title) + '</div>' +
       '<div class="sc-owner"><span class="sc-owner-name">@' + escapeHtml(author) + '</span>' + coopBadge + '</div>' +
@@ -353,12 +366,21 @@ function refreshSelfFavButtons() {
 function refreshSelfDownloadedButtons() {
   var box = document.getElementById('selfContent');
   if (!box || typeof downloadedSet === 'undefined') return;
+  var isLocal = typeof isLocalDownloadMode === 'function' && isLocalDownloadMode();
   var cards = box.querySelectorAll('.self-card');
   for (var i = 0; i < cards.length; i++) {
     var id = String(cards[i].dataset.id || '');
     if (!id || !downloadedSet.has(id)) continue;
     var btn = cards[i].querySelector('.btn-download');
-    if (btn && !btn.classList.contains('downloaded')) {
+    if (!btn) continue;
+    if (isLocal) {
+      if (btn.getAttribute('data-url')) {
+        btn.classList.remove('downloaded');
+        btn.disabled = false;
+        btn.textContent = '下载';
+        btn.title = '服务器已下载过，点此保存到当前设备';
+      }
+    } else if (!btn.classList.contains('downloaded')) {
       btn.classList.add('downloaded');
       btn.disabled = true;
       btn.textContent = '已下载';
@@ -546,9 +568,10 @@ async function selfGoDownload(url, source, awemeId) {
   url = String(url || '').trim();
   if (!url) return;
   var id = String(awemeId || '');
+  var target = (typeof getDownloadTarget === 'function') ? getDownloadTarget() : 'server';
   try {
     var d = await api('/api/download', {
-      method: 'POST', body: JSON.stringify({ url: url, force: false, source: source || '', aweme_id: id })
+      method: 'POST', body: JSON.stringify({ url: url, force: false, source: source || '', aweme_id: id, target: target })
     });
     if (d && d.already_downloaded) {
       if (id && typeof downloadedSet !== 'undefined') downloadedSet.add(id);
@@ -562,7 +585,7 @@ async function selfGoDownload(url, source, awemeId) {
       if (typeof kickStatusPoll === 'function') kickStatusPoll();
       return;
     }
-    showToast('已加入下载队列');
+    showToast(target === 'local' ? '已提交本地下载：服务器完成后自动保存到当前设备' : '已加入下载队列');
     if (typeof setDownloadPanelOpen === 'function') setDownloadPanelOpen(true);
     if (typeof kickStatusPoll === 'function') kickStatusPoll();
   } catch (e) {

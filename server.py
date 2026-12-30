@@ -53,6 +53,7 @@ from dy.douyin.client import resolve_text, UA as DY_UA
 from dy.douyin.parser import _media_allowed
 from dy.download.downloader import (
     DownloadManager, get_download_base, validate_download_dir,
+    LocalStageRelay, LOCAL_STAGE_ROOT,
 )
 from dy.auto.monitor import AutoMonitor
 from dy.live.manager import LiveManager, normalize_live_config, DEFAULT_LIVE_CONFIG
@@ -68,6 +69,7 @@ LOG_FILE = os.path.join(LOG_DIR, "server.log")
 
 AUTH_ENABLED = False
 MANAGER = None
+LOCAL_RELAY = LocalStageRelay(LOCAL_STAGE_ROOT)
 AUTO = None
 LIVE = None
 SYNC = None
@@ -89,7 +91,7 @@ _BACKUP_APP = "Douyin-Downloader"
 _BACKUP_VERSION = 1
 _BACKUP_CONFIG_KEYS = (
     "download_dir", "max_concurrent", "download_threads", "folder_template", "file_template",
-    "proxy", "speed_limit", "max_duration",
+    "proxy", "speed_limit", "max_duration", "download_target",
     "login_user", "login_password", "douyin_cookie",
     "live_record_enabled", "live_qn", "live_segment_minutes",
     "live_reconnect_delay", "live_max_retry",
@@ -172,6 +174,7 @@ def _public_config(cfg=None):
         "proxy": cfg.get("proxy") or "",
         "speed_limit": int(cfg.get("speed_limit") or 0),
         "max_duration": int(cfg.get("max_duration") or 0),
+        "download_target": cfg.get("download_target") if cfg.get("download_target") in ("server", "local") else "server",
         "auth_enabled": AUTH_ENABLED,
         "version": __version__,
     }
@@ -309,7 +312,8 @@ class Handler(BaseHTTPRequestHandler):
     def _guard(self, path):
         if not path.startswith("/api/"):
             return True
-        if path in ("/api/health", "/api/me", "/api/login"):
+        # /api/local_dl 使用独立短期票据鉴权（不使用主 token / Cookie）
+        if path in ("/api/health", "/api/me", "/api/login", "/api/local_dl"):
             return True
         if AUTH_ENABLED and not self._authed():
             self._error("unauthorized", 401, extra={"need_login": True})
@@ -404,16 +408,22 @@ class Handler(BaseHTTPRequestHandler):
         try:
             st = os.stat(filepath)
             etag = '"%x-%x"' % (int(st.st_mtime), st.st_size)
+            # 带 ?v= 的静态资源由 index.html 版本号寻址，改动必 bump ?v=，
+            # 可用 immutable 长缓存省去每次刷新 14 个 JS/CSS 的 304 协商；
+            # index.html（不带 ?v= 也强制）保持 no-cache，确保版本号即时更新。
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            has_v = name != "index.html" and bool((q.get("v") or [""])[0].strip())
+            cache_control = "public, max-age=31536000, immutable" if has_v else "no-cache"
             if self.headers.get("If-None-Match") == etag:
                 self.send_response(304)
                 self.send_header("ETag", etag)
-                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Cache-Control", cache_control)
                 self.end_headers()
                 return
             with open(filepath, "rb") as f:
                 body = f.read()
             self._send_bytes(body, 200, ctype,
-                             {"ETag": etag, "Cache-Control": "no-cache"})
+                             {"ETag": etag, "Cache-Control": cache_control})
         except OSError:
             self._error("Not found", 404)
 
@@ -527,6 +537,9 @@ def _validate_backup_config_item(key, value):
             return False, None
         ok, val = validate_download_dir(value)
         return (True, val) if ok else (False, None)
+    if key == "download_target":
+        s = str(value or "").strip().lower()
+        return (True, s) if s in ("server", "local") else (False, None)
     if key == "max_concurrent":
         if isinstance(value, bool) or not isinstance(value, (int, float, str)):
             return False, None
@@ -1107,6 +1120,12 @@ def api_config_save(h, data):
                 h._error("HTTP 代理需以 http:// 或 https:// 开头", 400, "proxy")
                 return
         patch["proxy"] = pv
+    if "download_target" in data:
+        tv = str(data.get("download_target") or "server").strip().lower()
+        if tv not in ("server", "local"):
+            h._error("下载去向必须是 server 或 local", 400, "download_target")
+            return
+        patch["download_target"] = tv
     if patch:
         db.set_config_values(patch)
     h._json({"ok": True, "config": _public_config(db.get_config())})
@@ -1240,8 +1259,13 @@ def api_download(h, data):
     if MANAGER is None:
         h._error("下载管理器未初始化", 503)
         return
+    raw_target = data.get("target")
+    if raw_target is None or str(raw_target).strip() == "":
+        raw_target = cfg.get("download_target") or "server"
+    target = "local" if str(raw_target).strip().lower() == "local" else "server"
     task, status = MANAGER.submit_checked(
-        item.get("source_url") or raw, item, source=source, aweme_id=aid, force=force)
+        item.get("source_url") or raw, item, source=source, aweme_id=aid, force=force,
+        target=target)
     if status == "downloaded":
         h._json({"ok": True, "already_downloaded": True, "history": db.history_get(aid)})
         return
@@ -1258,6 +1282,32 @@ def api_cancel(h, data):
         return
     ok = MANAGER.cancel(tid) if MANAGER is not None else False
     h._json({"ok": bool(ok), "task_id": tid})
+
+
+def api_local_dl_prepare(h, data):
+    """本地转存任务完成后换取短期下载票据（走正常登录鉴权）。"""
+    if MANAGER is None:
+        h._error("下载管理器未初始化", 503)
+        return
+    tid = str((data or {}).get("task_id") or "").strip()
+    t = MANAGER.get_task(tid)
+    if not t:
+        h._error("任务不存在或已被清理", 404)
+        return
+    if t.get("target") != "local":
+        h._error("该任务不是「下载到本地」任务", 400)
+        return
+    if t.get("status") != "done":
+        st = t.get("status")
+        h._error("任务尚未成功完成，暂不能下载到本地", 409 if st in ("queued", "downloading") else 400)
+        return
+    res = LOCAL_RELAY.prepare(tid, title=t.get("title") or "", files_hint=t.get("files"))
+    h._json(res, 200 if res.get("ok") else (410 if res.get("expired") else 500))
+
+
+def api_local_dl(h, params):
+    """凭短期票据取流（支持 Range 与 zip，完整传完自动清理暂存目录）。"""
+    LOCAL_RELAY.serve(h, params)
 
 
 def api_retry(h, data):
@@ -1622,7 +1672,17 @@ def api_auto_config(h, data):
     if AUTO is None:
         h._error("自动监控未初始化", 503)
         return
-    ok, res = AUTO.update_config(data)
+    payload = dict(data or {})
+    users_list = payload.pop("users", None)
+    if users_list is not None:
+        # 前端统一「点保存才生效」：一次事务同时保存配置与完整监控用户列表
+        ok, res = AUTO.save_form_state(payload, users_list)
+        if not ok:
+            h._error(str(res), 400)
+            return
+        h._json({"ok": True, "config": res["config"], "users": res["users"]})
+        return
+    ok, res = AUTO.update_config(payload)
     if not ok:
         h._error(str(res), 400)
         return
@@ -1731,7 +1791,7 @@ def _make_auto_on_done(sec, aid):
 
 def _kick_sync_for_task(task):
     """下载成功后立即唤醒网盘同步，避免等完整稳定期/轮询。"""
-    if not isinstance(task, dict) or task.get("status") != "done":
+    if not isinstance(task, dict) or task.get("status") != "done" or task.get("target") == "local":
         return
     files = task.get("files") or []
     if files and SYNC is not None:
@@ -2256,6 +2316,7 @@ def _fetch_thumbnail_body(url):
 
 _ROUTES_GET.update({
     "/api/health": api_health,
+    "/api/local_dl": api_local_dl,
     "/api/me": api_me,
     "/api/config": api_config_get,
     "/api/status": api_status,
@@ -2283,6 +2344,7 @@ _ROUTES_POST.update({
     "/api/resolve": api_resolve,
     "/api/video/resolve": api_video_resolve,
     "/api/download": api_download,
+    "/api/local_dl/prepare": api_local_dl_prepare,
     "/api/cancel": api_cancel,
     "/api/retry": api_retry,
     "/api/tasks/clear": api_tasks_clear,
@@ -2335,6 +2397,12 @@ def main():
     else:
         AUTH_ENABLED = not _is_loopback(host)
     MANAGER = DownloadManager(log_fn)
+    MANAGER.local_cleaner = LOCAL_RELAY.cleanup_task
+    try:
+        LOCAL_RELAY.cleanup_startup()
+        LOCAL_RELAY.start_gc()
+    except Exception as _e:
+        _logger.warning("本地暂存清理初始化失败：%s", str(_e)[:160])
     AUTO = AutoMonitor(log_fn=log_fn,
                        submit_fn=lambda url: MANAGER.submit(url, None, source="auto"),
                        submit_entry_fn=_auto_submit_entry)
@@ -2386,6 +2454,10 @@ def main():
     except KeyboardInterrupt:
         _graceful()
     finally:
+        try:
+            LOCAL_RELAY.stop_gc()
+        except Exception:
+            pass
         for _m in (AUTO, SYNC):
             try:
                 _m.stop()

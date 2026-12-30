@@ -19,6 +19,9 @@ function updateSelfChip() {
 
 // ==================== 登录门 ====================
 function showLogin() {
+  if (typeof hideCookieGate === 'function') {
+    try { hideCookieGate(); } catch (e) {}
+  }
   var ov = document.getElementById('loginOverlay');
   if (ov) ov.classList.add('show');
   var chip = document.getElementById('selfChip');
@@ -88,6 +91,25 @@ async function logout() {
   clearToken();
   authUser = '';
   showLogin();
+}
+
+// 登出前确认：点「取消」不退出；点「确认登出」才执行原 logout()
+async function confirmLogout() {
+  // 先收起设置下拉菜单，避免浮在确认弹窗后面
+  if (typeof closeNavSettings === 'function') closeNavSettings();
+  var ok = false;
+  if (typeof askConfirm === 'function') {
+    ok = await askConfirm({
+      title: '确认登出',
+      message: '确定要退出当前账号登录吗？',
+      lines: ['退出后当前浏览器需重新登录才能继续使用。', '服务器上的下载与监控任务照常运行，不受退出影响。'],
+      okText: '确认登出',
+      danger: true,
+    });
+  } else {
+    ok = window.confirm('确定要退出当前账号登录吗？');
+  }
+  if (ok) await logout();
 }
 
 // ==================== 设置下拉菜单 ====================

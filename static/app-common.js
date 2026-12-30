@@ -6,6 +6,11 @@ function escapeHtml(s) {
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 function escapeAttr(s) { return escapeHtml(s); }
+// 外部链接 URL 白名单：只允许 http(s)，拦截 javascript: / data: 等危险协议进入 href 属性
+function safeHttpUrl(u) {
+  var s = String(u == null ? '' : u).trim();
+  return /^https?:\/\//i.test(s) ? s : '';
+}
 
 // ==================== 分页（与 BLBLD 一致的翻页控件） ====================
 function renderPagination(current, total, loadFunc) {
@@ -331,3 +336,35 @@ function askNotice(opts) {
   o.okText = o.okText || '知道了';
   return askConfirm(o);
 }
+
+// ==================== 设置弹窗未保存状态标记 ====================
+// 未保存状态仅作内部标记（供「立即检查」等逻辑判断），不弹窗拦截关闭，按钮文字固定为「保存设置」。
+var _settingsDirtyState = {};
+function _saveBtnOfModal(modalId) {
+  var m = document.getElementById(modalId);
+  return m ? m.querySelector('.modal-actions .btn-primary') : null;
+}
+function markSettingsDirty(modalId) {
+  _settingsDirtyState[modalId] = true;
+}
+function clearSettingsDirty(modalId) {
+  delete _settingsDirtyState[modalId];
+  var btn = _saveBtnOfModal(modalId);
+  if (btn) {
+    if (btn.textContent !== '保存中…' && btn.textContent !== '保存中...') btn.textContent = '保存设置';
+    btn.title = '';
+  }
+}
+function isSettingsDirty(modalId) { return !!_settingsDirtyState[modalId]; }
+(function bindSettingsDirtyTrackers() {
+  ['dlModal', 'autoModal', 'syncModal', 'liveModal'].forEach(function (id) {
+    var m = document.getElementById(id);
+    if (!m) return;
+    m.addEventListener('input', function (e) {
+      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) markSettingsDirty(id);
+    });
+    m.addEventListener('change', function (e) {
+      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA')) markSettingsDirty(id);
+    });
+  });
+})();

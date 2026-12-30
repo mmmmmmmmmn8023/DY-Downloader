@@ -80,8 +80,6 @@ def _is_auth_error(exc):
     return bool(re.search(r"errno\s*[=:]\s*(?:110|111)\b", msg))
 
 
-# 页面里展示/校验用的常量
-APPS_ROOT = "/apps/blblbdy"  # 默认应用目录（沿用已有百度应用；可用 app_dir_name 覆盖）
 REMOTE_DEFAULT = "douyin"
 
 DEFAULT_CONFIG = {
@@ -123,7 +121,6 @@ _META_BACKUP_FILE_NAME = "dydl-backup-latest.json"
 _META_BACKUP_KEEP = 5
 _META_BACKUP_ARCHIVE_RE = re.compile(r"^dydl-backup-\d{8}-\d{6}(?:-\d+)?\.json$")
 
-_MAX_ATTEMPTS = 5                    # 失败次数上限（仅用于退避时长，不再永久封杀）
 _FAIL_RETRY_BASE = 300               # 失败后基础退避 5 分钟，按次数指数增长
 _FAIL_RETRY_MAX = 86400              # 退避上限 24 小时
 _MAX_UPLOADS_PER_SCAN = 50           # 单轮最多上传多少个，避免一次卡太久
