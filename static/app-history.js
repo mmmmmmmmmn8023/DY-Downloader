@@ -131,19 +131,22 @@ function historyItemHtml(it) {
   var coopBadge = isCoop
     ? '<span class="coop-tag" title="' + escapeAttr('主作者：' + (author || '未知作者') + '\n共创作者：' + (coNames.join('、') || '-')) + '">共创</span>'
     : '';
+  var upHtml = author
+    ? '<b class="history-upname" title="' + escapeAttr(author) + '">' + escapeHtml(author) + '</b>'
+    : '<span class="history-upname"></span>';
   return '<div class="history-item" title="' + escapeAttr(title) + '">' +
-    '<div class="history-badge-col">' + badge + '</div>' +
-    '<div class="history-info">' +
-      '<div class="history-head">' +
-        (author ? '<b class="history-upname" title="' + escapeAttr(author) + '">' + escapeHtml(author) + '</b>' : '') +
-        coopBadge +
-        '<div class="history-name">' + escapeHtml(title) + '</div>' +
-      '</div>' +
-      '<div class="history-meta">' +
-        '<span class="history-uid">UID ' + escapeHtml(authorUid || '-') + '</span>' +
-        '<span class="history-ids">ID ' + escapeHtml(aid) + '</span>' +
-        '<span class="history-time">' + escapeHtml(fmtDate(it.created_at || 0).replace(/^\d{4}-/, '')) + '</span>' +
-      '</div>' +
+    badge +
+    upHtml +
+    '<div class="history-title-cell">' +
+      '<div class="history-name">' + escapeHtml(title) + '</div>' +
+      coopBadge +
+    '</div>' +
+    '<div class="history-line2-ids">' +
+      '<span class="history-uid">UID ' + escapeHtml(authorUid || '-') + '</span>' +
+      '<span class="history-ids">ID ' + escapeHtml(aid) + '</span>' +
+    '</div>' +
+    '<div class="history-line3-meta">' +
+      '<span class="history-time">' + escapeHtml(fmtDate(it.created_at || 0).replace(/^\d{4}-/, '')) + '</span>' +
     '</div>' +
     '<button class="history-del" onclick="event.stopPropagation();confirmRemoveHistory(this.dataset.aweme)" title="从记录中移除" aria-label="移除" data-aweme="' + escapeAttr(aid) + '"><svg class="i"><use href="#ic-x"/></svg></button>' +
   '</div>';

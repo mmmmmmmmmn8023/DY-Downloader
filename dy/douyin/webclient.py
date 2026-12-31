@@ -15,7 +15,7 @@ from ..core import db, item_cache
 from .cooperation import parse_cooperation
 from .sign import (
     request_likes, request_bookmarks, request_profile_other, request_posts,
-    request_digg, request_collect, request_collects, request_collect_videos,
+    request_collects, request_collect_videos,
 )
 from .sign.websign import UIFID_COOKIE_NAMES
 from .parser import _clean_title, _media_allowed
@@ -542,140 +542,6 @@ def self_folder_items(collects_id, cursor=0, count=18, cookie=None):
             pass
         return res
     raise RuntimeError(last_err)
-
-
-def _item_type_for_digg(aweme_type):
-    """抖音点赞接口的 item_type：XgVideo(107) 为 1，其余为 0。"""
-    return 1 if _as_int(aweme_type, 0) == 107 else 0
-
-
-def _self_remove_aid(aweme_id):
-    aid = str(aweme_id or "").strip()
-    if not re.fullmatch(r"\d{6,30}", aid):
-        raise RuntimeError("缺少或无效的作品 aweme_id")
-    return aid
-
-
-def _self_uid_for_cookie(cookie):
-    """取当前账号数字 uid（digg 写接口需要 uid=<md5(uid)> 参数）。"""
-    try:
-        cached = _read_self_cache(cookie, allow_stale=True)
-        if isinstance(cached, dict):
-            uid = str(cached.get("uid") or "").strip()
-            if uid:
-                return uid
-    except Exception:
-        pass
-    try:
-        raw, _err, _not_login = _fetch_self_profile_direct(cookie)
-        if isinstance(raw, dict):
-            prof = _save_self_profile(raw, cookie)
-            return str(prof.get("uid") or raw.get("uid") or "").strip()
-    except Exception:
-        pass
-    return ""
-
-
-def _sync_self_caches_after_remove(kind, cookie):
-    """移除后清掉对应列表缓存，并把持久化资料缓存里的计数减一。"""
-    tag = _cookie_tag(cookie)
-    for key in list(_SELF_LIST_CACHE.keys()):
-        try:
-            if key[0] == tag and (
-                    key[1] == kind
-                    or (kind == "favorites" and key[1] == "favorites_folder")):
-                _SELF_LIST_CACHE.pop(key, None)
-        except Exception:
-            pass
-    if kind == "favorites":
-        _SELF_FOLDERS_CACHE.clear()
-    try:
-        cache = db.get_raw_config().get(SELF_CACHE_KEY)
-        if isinstance(cache, dict) and cache.get("cookie_tag") == tag:
-            prof = cache.get("profile")
-            if isinstance(prof, dict):
-                field = "favoriting_count" if kind == "likes" else "collect_count"
-                val = _as_int(prof.get(field), 0)
-                if val > 0:
-                    prof2 = dict(prof)
-                    prof2[field] = val - 1
-                    cache2 = dict(cache)
-                    cache2["profile"] = prof2
-                    db.set_config_values({SELF_CACHE_KEY: cache2})
-    except Exception:
-        pass
-
-
-def _self_remove_failed(label, status, data, snippet):
-    snippet = _short_error(snippet or "", 160)
-    if status != 200 or not isinstance(data, dict):
-        if status in (401, 403, 412, 429):
-            return "%s失败：抖音接口返回 HTTP %s（可能触发风控，请稍后再试）" % (label, status)
-        return "%s失败：%s" % (label, snippet or ("HTTP %s" % status))
-    msg = _short_error(data.get("status_msg") or "", 80)
-    code = _as_int(data.get("status_code"), -1)
-    if code == 8 or "未登录" in msg:
-        return "Cookie 无效或已过期"
-    if code != 0:
-        return "%s失败：status_code=%s%s" % (
-            label, data.get("status_code"),
-            ("（%s）" % msg) if msg else "")
-    return ""
-
-
-def remove_like(aweme_id, aweme_type=0, cookie=None):
-    """取消当前账号对某作品的点赞（写操作，需要完整 Cookie）。"""
-    aid = _self_remove_aid(aweme_id)
-    ck = _resolve_cookie(cookie)
-    if not ck:
-        raise RuntimeError("未设置抖音 Cookie，请先在账号设置中填写")
-    if len(ck) > MAX_COOKIE_LEN:
-        raise RuntimeError("Cookie 过长")
-    uid = _self_uid_for_cookie(ck)
-    if not uid:
-        raise RuntimeError("无法获取当前账号 UID，请先刷新「我的抖音」后重试")
-    proxy, verify = _http_config()
-    try:
-        status, data, snippet = request_digg(
-            aid, like=False, item_type=_item_type_for_digg(aweme_type), uid=uid,
-            cookie=ck, proxy=proxy, verify=verify)
-    except RuntimeError:
-        raise
-    except Exception as e:
-        raise RuntimeError("取消点赞失败：%s" % _short_error(e, 160))
-    err = _self_remove_failed("取消点赞", status, data, snippet)
-    if err:
-        raise RuntimeError(err)
-    if "is_digg" not in data:
-        raise RuntimeError("取消点赞失败：接口未返回点赞状态")
-    if _as_int(data.get("is_digg"), 1) != 0:
-        raise RuntimeError("取消点赞失败：接口返回仍为已点赞")
-    _sync_self_caches_after_remove("likes", ck)
-
-
-def remove_favorite(aweme_id, aweme_type=0, cookie=None):
-    """取消当前账号对某作品的收藏（写操作，需要完整 Cookie）。"""
-    aid = _self_remove_aid(aweme_id)
-    ck = _resolve_cookie(cookie)
-    if not ck:
-        raise RuntimeError("未设置抖音 Cookie，请先在账号设置中填写")
-    if len(ck) > MAX_COOKIE_LEN:
-        raise RuntimeError("Cookie 过长")
-    proxy, verify = _http_config()
-    try:
-        status, data, snippet = request_collect(
-            aid, collect=False, aweme_type=_as_int(aweme_type, 0),
-            cookie=ck, proxy=proxy, verify=verify)
-    except RuntimeError:
-        raise
-    except Exception as e:
-        raise RuntimeError("取消收藏失败：%s" % _short_error(e, 160))
-    err = _self_remove_failed("取消收藏", status, data, snippet)
-    if err:
-        raise RuntimeError(err)
-    if "is_collect" in data and _as_int(data.get("is_collect"), 1) != 0:
-        raise RuntimeError("取消收藏失败：接口返回仍为已收藏")
-    _sync_self_caches_after_remove("favorites", ck)
 
 
 def _first_url(obj):

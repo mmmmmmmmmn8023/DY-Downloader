@@ -12,8 +12,6 @@ from .signer import (
     build_profile_other_params,
     build_posts_params,
     build_detail_params,
-    build_digg_params,
-    build_collect_params,
     build_collects_params,
     build_collect_videos_params,
     sign_query,
@@ -24,8 +22,6 @@ from .signer import (
     request_profile_other,
     request_posts,
     request_detail,
-    request_digg,
-    request_collect,
 )
 
 __all__ = [
@@ -36,8 +32,6 @@ __all__ = [
     "build_profile_other_params",
     "build_posts_params",
     "build_detail_params",
-    "build_digg_params",
-    "build_collect_params",
     "build_collects_params",
     "build_collect_videos_params",
     "sign_query",
@@ -48,6 +42,4 @@ __all__ = [
     "request_profile_other",
     "request_posts",
     "request_detail",
-    "request_digg",
-    "request_collect",
 ]

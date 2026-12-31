@@ -10,7 +10,6 @@ A-Bogus / WebSign 算法来自 Evil0ctal/Douyin_TikTok_Download_API
 """
 from __future__ import annotations
 
-import hashlib
 import random
 import urllib.parse
 
@@ -27,8 +26,6 @@ __all__ = [
     "build_profile_other_params",
     "build_posts_params",
     "build_detail_params",
-    "build_digg_params",
-    "build_collect_params",
     "build_collects_params",
     "build_collect_videos_params",
     "sign_query",
@@ -39,8 +36,6 @@ __all__ = [
     "request_profile_other",
     "request_posts",
     "request_detail",
-    "request_digg",
-    "request_collect",
 ]
 
 # 与 Evil0ctal 原生签名默认身份保持一致（Mac Chrome 146 + MacIntel 几何）。
@@ -57,8 +52,6 @@ _BOOKMARKS_API = "https://www.douyin.com/aweme/v1/web/aweme/listcollection/"
 _PROFILE_OTHER_API = "https://www.douyin.com/aweme/v1/web/user/profile/other/"
 _POSTS_API = "https://www.douyin.com/aweme/v1/web/aweme/post/"
 _DETAIL_API = "https://www.douyin.com/aweme/v1/web/aweme/detail/"
-_DIGG_API = "https://www.douyin.com/aweme/v1/web/commit/item/digg/"
-_COLLECT_API = "https://www.douyin.com/aweme/v1/web/aweme/collect/"
 _COLLECTS_API = "https://www.douyin.com/aweme/v1/web/collects/list/"
 _COLLECTS_VIDEO_API = "https://www.douyin.com/aweme/v1/web/collects/video/list/"
 
@@ -69,7 +62,6 @@ _SIGN_PROTECTED_PATHS = frozenset({
     "/aweme/v1/web/aweme/post/",
     "/aweme/v1/web/aweme/favorite/",
     "/aweme/v1/web/aweme/listcollection/",
-    "/aweme/v1/web/aweme/collect/",
     "/aweme/v1/web/mix/aweme/",
     "/aweme/v1/web/tab/feed/",
     "/aweme/v1/web/mix/list/",
@@ -80,7 +72,6 @@ _SIGN_PROTECTED_PATHS = frozenset({
     "/aweme/v1/web/music/detail/",
     "/aweme/v1/web/collects/list/",
     "/aweme/v1/web/collects/video/list/",
-    "/aweme/v1/web/commit/item/digg/",
 })
 
 
@@ -204,20 +195,6 @@ def build_detail_params(aweme_id):
         "dyn_server_params": "{}",
     })
     return params
-
-
-def _build_write_params():
-    params = _base_params()
-    params.update({"pc_libra_divert": "Mac OS"})
-    return params
-
-
-def build_digg_params():
-    return _build_write_params()
-
-
-def build_collect_params():
-    return _build_write_params()
 
 
 def build_collects_params(cursor=0, count=20):
@@ -443,57 +420,3 @@ def request_detail(aweme_id, *, cookie, timeout=25, proxy=None, verify=True):
                  timeout=timeout, proxy=proxy, verify=verify)
     return _parse_response(resp)
 
-
-def _post_signed(api, params, body, referer, *, cookie, timeout=25,
-                 proxy=None, verify=True):
-    """带签名的 form POST（点赞/收藏等写操作）。返回 (http_status, json_or_None, snippet)。"""
-    signed_query, extra = sign_query(params, body=body, cookie=cookie, url=api)
-    headers = _headers(
-        cookie,
-        referer=referer,
-        extra={
-            "Content-Type": "application/x-www-form-urlencoded",
-            "x-secsdk-csrf-token": "DOWNGRADE",
-            **extra,
-        },
-    )
-    resp = _send("POST", api + "?" + signed_query, headers, body=body,
-                 timeout=timeout, proxy=proxy, verify=verify)
-    return _parse_response(resp)
-
-
-def request_digg(aweme_id, like=True, item_type=0, uid="", *, cookie, timeout=25,
-                 proxy=None, verify=True):
-    """点赞（like=True）/ 取消点赞（like=False）。返回 (http_status, json_or_None, snippet)。"""
-    aid = str(aweme_id or "").strip()
-    if not aid:
-        raise RuntimeError("aweme_id 不能为空")
-    body = urllib.parse.urlencode({
-        "aweme_id": aid,
-        "type": 1 if like else 0,
-        "item_type": int(item_type or 0),
-    })
-    params = build_digg_params()
-    if uid:
-        # 抖音前端的安全 SDK 对 digg 接口会追加 uid=<MD5(当前用户 uid)>（diggParams 策略）
-        params["uid"] = hashlib.md5(str(uid).encode("utf-8")).hexdigest()
-    referer = "https://www.douyin.com/video/%s" % urllib.parse.quote(aid, safe="")
-    return _post_signed(_DIGG_API, params, body, referer,
-                        cookie=cookie, timeout=timeout, proxy=proxy, verify=verify)
-
-
-def request_collect(aweme_id, collect=True, aweme_type=0, *, cookie, timeout=25,
-                    proxy=None, verify=True):
-    """收藏（collect=True）/ 取消收藏（collect=False）。返回 (http_status, json_or_None, snippet)。"""
-    aid = str(aweme_id or "").strip()
-    if not aid:
-        raise RuntimeError("aweme_id 不能为空")
-    body = urllib.parse.urlencode({
-        "aweme_id": aid,
-        "action": 1 if collect else 0,
-        "aweme_type": int(aweme_type or 0),
-    })
-    referer = ("https://www.douyin.com/user/self"
-               "?from_tab_name=main&showTab=favorite_collection")
-    return _post_signed(_COLLECT_API, build_collect_params(), body, referer,
-                        cookie=cookie, timeout=timeout, proxy=proxy, verify=verify)

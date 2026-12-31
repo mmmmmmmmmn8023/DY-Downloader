@@ -277,7 +277,7 @@ DYD 使用抖音 Cookie（无扫码登录）：浏览器登录抖音后从开发
 - **共创视频**：解析 `cooperation_info`，保存共创作者；作品按主作者 `author` 落盘；
   历史/动态/收藏卡片显示「共创」标签
 - 作者主页：主页链接 / 分享链接 / 纯 sec_uid → 资料卡 + 作品列表 + 翻页 + 批量下载 / 下载全部（跨页，每次最多 100 条）；视频卡固定 3:4 封面，点击封面打开封面原图，左下角播放按钮打开纯视频播放预览（只显示视频与原生控制条，无标题栏和关闭按钮，点视频外黑色背景或按 Esc 关闭）；图文卡使用首图 3:4 封面 + 多图角标，点击打开全屏图集
-- 我的抖音（点赞 / 收藏）纯 HTTP 签名抓取，分页、直达、下载；收藏下支持收藏夹子目录（全部收藏 / 自定义收藏夹）；已下载作品显示「已下载」，提交下载不关闭当前视图；支持在点赞/收藏列表点「移除」取消点赞/取消收藏（只操作抖音账号，不动本地记录/文件）
+- 我的抖音（点赞 / 收藏）纯 HTTP 签名抓取，分页、直达、下载；收藏下支持收藏夹子目录（全部收藏 / 自定义收藏夹）；已下载作品显示「已下载」，提交下载不关闭当前视图
 - 自定义命名模板与稳定作者目录
 - 自动化定时监控 + Webhook 通知
 - 下载历史（分页、搜索、按作者过滤、移除/清空；日期显示月-日不含年份）
@@ -296,7 +296,6 @@ DYD 使用抖音 Cookie（无扫码登录）：浏览器登录抖音后从开发
 - **Cookie 门**：除登录/账号/备份导入等少数接口外，未配置抖音 Cookie 时返回 403 `need_cookie`；
 - **GET**：`/api/status` `/api/history` `/api/auto/status` `/api/sync/status` `/api/live/status` `/api/config` `/api/thumbnail` 等
 - **POST**：`/api/resolve` `/api/video/resolve` `/api/download` `/api/retry` `/api/cancel` `/api/auto/users` `/api/auto/check` 等
-- **我的列表移除**：`POST /api/self/likes/remove`、`POST /api/self/favorites/remove`（`{aweme_id, aweme_type}`），调用抖音取消点赞/取消收藏接口
 - **写接口**校验同源（Origin/Referer），防跨站请求；请求体上限 4MB。
 
 ## 常见问题
